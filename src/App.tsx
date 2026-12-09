@@ -1,0 +1,277 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import {useEffect} from 'react';
+import {OfflineIndicator} from './components/OfflineIndicator';
+import {PWAInstallButton} from './components/PWAInstallButton';
+import {initMdSuite} from './mdSuiteEngine';
+
+const w = () => window as any;
+
+export default function App() {
+  useEffect(() => {
+    initMdSuite();
+  }, []);
+
+  return (
+    <>
+      {/* ==================== 1. LOGIN / ACTIVATION / DEMO GATE ==================== */}
+      <div id="loginGate" className="login-wrap hidden">
+        <div className="login-col">
+          <div className="hero-navy">
+            <div className="md-badge hero-logo">MD</div>
+            <div style={{flex: 1, minWidth: 0}}>
+              <div className="head-font" style={{fontSize: '22px', fontWeight: 800, letterSpacing: '.5px'}}>
+                MD SUITE MCL V5.0
+              </div>
+              <div style={{fontSize: '12.5px', color: '#93C5FD', fontWeight: 500}}>
+                Refacciones MD · Acceso y Activación Local
+              </div>
+            </div>
+            <PWAInstallButton compact />
+            <button
+              type="button"
+              className="icon-circle-btn"
+              onClick={() => w().toggleThemeQuick?.()}
+              title="Cambiar tema"
+            >
+              🌓
+            </button>
+          </div>
+
+          {/* Sign In Card */}
+          <div id="loginSignInCard" className="card">
+            <div className="sec-head">
+              <h2 className="sec-title">Iniciar Sesión</h2>
+              <span id="loginStatusBadge" className="badge b-ok">
+                Master / Demo
+              </span>
+            </div>
+            <p id="loginSubtitle" style={{fontSize: '12.5px', color: 'var(--muted)', margin: '0 0 12px 0'}}></p>
+
+            <label className="field-lbl">Usuario (Ej. AMACAL o MDUS-001)</label>
+            <input
+              id="loginUser"
+              className="inp"
+              type="text"
+              placeholder="AMACAL o MDUS-001"
+              style={{marginBottom: '10px'}}
+            />
+
+            <label className="field-lbl">PIN (4 a 8 dígitos)</label>
+            <div className="row-gap" style={{marginBottom: '14px'}}>
+              <input
+                id="loginPin"
+                className="inp"
+                type="password"
+                inputMode="numeric"
+                maxLength={8}
+                placeholder="••••"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') w().submitLogin?.();
+                }}
+              />
+              <button
+                className="btn btn-sec btn-sm"
+                style={{flex: '0 0 auto', minHeight: '42px'}}
+                type="button"
+                onClick={() => w().togglePinVis?.('loginPin')}
+              >
+                👁️
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-pri"
+              style={{width: '100%', marginBottom: '8px'}}
+              onClick={() => w().submitLogin?.()}
+            >
+              Entrar a MD SUITE MCL V5.0
+            </button>
+            <div className="grid-2">
+              <button type="button" className="btn btn-sec" onClick={() => w().startDemoSession?.()}>
+                ▶ Modo Demo (2h)
+              </button>
+              <button type="button" className="btn btn-sec" onClick={() => w().switchLoginView?.(true)}>
+                🔑 Activar Llave
+              </button>
+            </div>
+          </div>
+
+          {/* Initial Activation Card */}
+          <div id="loginActivateCard" className="card cyan hidden">
+            <div className="sec-head">
+              <h2 className="sec-title">1. Registro y Activación Inicial</h2>
+              <span className="badge b-info">1.ª vez</span>
+            </div>
+            <p style={{fontSize: '12.5px', color: 'var(--muted)', margin: '0 0 10px 0'}}>
+              Completa tu Nombre completo, Correo electrónico y Usuario. Solicita tu llave al 9616996331 o correo
+              alberto.macalb@gmail.com y luego ingrésala aquí junto con tu PIN.
+            </p>
+
+            <label className="field-lbl">Nombre completo</label>
+            <input
+              id="actFullName"
+              className="inp"
+              type="text"
+              placeholder="Ej. Juan Pérez López"
+              style={{marginBottom: '8px'}}
+            />
+
+            <label className="field-lbl">Correo electrónico</label>
+            <input
+              id="actEmail"
+              className="inp"
+              type="email"
+              placeholder="correo@ejemplo.com"
+              style={{marginBottom: '8px'}}
+            />
+
+            <label className="field-lbl">Usuario (código o identificador)</label>
+            <input
+              id="actUsername"
+              className="inp"
+              type="text"
+              placeholder="Ej. MDUS-001"
+              style={{marginBottom: '8px'}}
+            />
+
+            <div className="grid-2" style={{marginBottom: '10px'}}>
+              <button type="button" className="btn btn-green btn-sm" onClick={() => w().shareActivationRequest?.()}>
+                📤 Compartir Solicitud
+              </button>
+              <button type="button" className="btn btn-sec btn-sm" onClick={() => w().emailActivationRequest?.()}>
+                ✉️ Solicitar Correo
+              </button>
+            </div>
+
+            <label className="field-lbl">Llave de activación</label>
+            <input
+              id="actKey"
+              className="inp mono"
+              type="text"
+              placeholder="Ej. MD-XXXX-XXXX"
+              style={{marginBottom: '8px', textTransform: 'uppercase'}}
+            />
+
+            <div className="grid-2" style={{marginBottom: '12px'}}>
+              <div>
+                <label className="field-lbl">Crea tu PIN</label>
+                <input
+                  id="actPin1"
+                  className="inp"
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={8}
+                  placeholder="4-8 dígitos"
+                />
+              </div>
+              <div>
+                <label className="field-lbl">Confirmar PIN</label>
+                <input
+                  id="actPin2"
+                  className="inp"
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={8}
+                  placeholder="Confirmar"
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-pri"
+              style={{width: '100%', marginBottom: '8px'}}
+              onClick={() => w().completeActivation?.()}
+            >
+              🔑 Activar Aplicación y Guardar PIN
+            </button>
+            <div className="grid-2">
+              <button type="button" className="btn btn-sec" onClick={() => w().startDemoSession?.()}>
+                Probar Demo (2h)
+              </button>
+              <button type="button" className="btn btn-sec" onClick={() => w().switchLoginView?.(false)}>
+                Volver a Login
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ==================== 2. MAIN APPLICATION SHELL ==================== */}
+      <div id="mainApp" className="app-shell hidden">
+        <header className="topbar">
+          <div className="brand-row">
+            <div className="md-badge">MD</div>
+            <div style={{minWidth: 0}}>
+              <div className="brand-title">MD SUITE MCL V5.0</div>
+              <div className="brand-subrow">
+                <span id="topUserBadge" className="user-pill">
+                  Local
+                </span>
+                <span className="secure-pill hide-wide">🛡️ Local · Seguro</span>
+              </div>
+            </div>
+          </div>
+          <div className="topbar-actions">
+            <PWAInstallButton compact />
+            <span className="secure-pill show-wide">🛡️ Local · Seguro</span>
+            <button
+              type="button"
+              className="clients-pill"
+              onClick={() => w().selectTab?.('clientes')}
+              title="Ir a Clientes"
+            >
+              <span className="dot"></span>
+              <span id="topClientsCount">63</span>
+              <span className="show-wide" style={{fontWeight: 600, color: '#DBEAFE'}}>
+                clientes
+              </span>
+            </button>
+            <button
+              type="button"
+              id="themeToggleBtn"
+              className="icon-circle-btn"
+              onClick={() => w().toggleThemeQuick?.()}
+              title="Cambiar tema claro u oscuro"
+            >
+              🌙
+            </button>
+            <button
+              type="button"
+              className="icon-circle-btn"
+              onClick={() => w().openAppInfoModal?.()}
+              title="Información de la aplicación"
+            >
+              ⋮
+            </button>
+          </div>
+        </header>
+
+        <div className="main-body">
+          <aside id="navRail" className="nav-rail"></aside>
+          <main id="tabContent" className="content-scroll"></main>
+        </div>
+
+        <nav id="navBar" className="nav-bar"></nav>
+      </div>
+
+      {/* ==================== 3. MODALS & TOAST ==================== */}
+      <div
+        id="modalRoot"
+        className="modal-backdrop hidden"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) w().closeModal?.();
+        }}
+      >
+        <div id="modalBody" className="modal-card"></div>
+      </div>
+      <div id="toastEl" className="toast hidden"></div>
+      <OfflineIndicator />
+    </>
+  );
+}
