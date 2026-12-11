@@ -234,6 +234,15 @@ export default function App() {
             </button>
             <button
               type="button"
+              id="soundToggleBtn"
+              className="icon-circle-btn"
+              onClick={() => w().toggleSoundQuick?.()}
+              title="Activar o silenciar sonidos"
+            >
+              🔊
+            </button>
+            <button
+              type="button"
               id="themeToggleBtn"
               className="icon-circle-btn"
               onClick={() => w().toggleThemeQuick?.()}

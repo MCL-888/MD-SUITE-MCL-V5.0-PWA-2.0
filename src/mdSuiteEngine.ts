@@ -2,6 +2,25 @@
    MD SUITE MCL V5.0 - MOTOR LOCAL / OFFLINE PARA NAVEGADOR Y PWA iOS SAFARI
 ============================================================================ */
 
+import {
+  buildFallbackDocFromText,
+  dataUrlToFile,
+  generateShareExcelBlob,
+  generateSharePdfBlob,
+  renderSharePngDataUrl,
+  shareFileWithFallback,
+  type ShareDocPayload,
+} from './shareDocument';
+import {
+  getSoundPrefs,
+  playButtonClickSound,
+  playTabSwitchSound,
+  playUploadErrorSound,
+  playUploadSuccessSound,
+  setSoundPrefs,
+  type SoundPrefs,
+} from './soundEffects';
+
 declare const XLSX: any;
 
 let initialized = false;
@@ -291,6 +310,126 @@ export function initMdSuite() {
     const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
     return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
   }
+  function parseReportDateFromText(rawText: string): string {
+    const s = String(rawText || '').trim();
+    if (!s) return '';
+    const months: Record<string, string> = {
+      ene: '01', enero: '01', jan: '01',
+      feb: '02', febrero: '02',
+      mar: '03', marzo: '03',
+      abr: '04', abril: '04', apr: '04',
+      may: '05', mayo: '05',
+      jun: '06', junio: '06',
+      jul: '07', julio: '07',
+      ago: '08', agosto: '08', aug: '08',
+      sep: '09', sept: '09', septiembre: '09', setiembre: '09',
+      oct: '10', octubre: '10',
+      nov: '11', noviembre: '11',
+      dic: '12', diciembre: '12', dec: '12',
+    };
+    // 1) YYYY-MM-DD or YYYY/MM/DD
+    const iso = s.match(/\b(20\d{2}|19\d{2})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})\b/);
+    if (iso) {
+      const m = parseInt(iso[2], 10);
+      const d = parseInt(iso[3], 10);
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${iso[1]}`;
+      }
+    }
+    // 2) DD/MM/YYYY or DD-MM-YYYY or DD/MM/YY
+    const dmy = s.match(/\b(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})\b/);
+    if (dmy) {
+      let d = parseInt(dmy[1], 10);
+      let m = parseInt(dmy[2], 10);
+      let y = dmy[3];
+      if (y.length === 2) y = (parseInt(y, 10) < 70 ? '20' : '19') + y;
+      if (m > 12 && d <= 12) {
+        const tmp = d;
+        d = m;
+        m = tmp;
+      }
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
+      }
+    }
+    // 3) 11 dic 2026 / 11 de diciembre de 2026 / 11-dic-26
+    const txtDM = s
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .match(/\b(\d{1,2})\s*(?:de\s+|[\-\/\s\.])+([a-z]{3,12})(?:\s*(?:de\s+|del\s+|[\-\/\s\.])+(\d{2,4}))?\b/);
+    if (txtDM && months[txtDM[2]]) {
+      const d = parseInt(txtDM[1], 10);
+      let y = txtDM[3] || String(new Date().getFullYear());
+      if (y.length === 2) y = (parseInt(y, 10) < 70 ? '20' : '19') + y;
+      if (d >= 1 && d <= 31) {
+        return `${String(d).padStart(2, '0')}/${months[txtDM[2]]}/${y}`;
+      }
+    }
+    // 4) Compact YYYYMMDD or DDMMYYYY in filenames
+    const compYmd = s.match(/\b(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\b/);
+    if (compYmd) return `${compYmd[3]}/${compYmd[2]}/${compYmd[1]}`;
+    const compDmy = s.match(/\b(0[1-9]|[12]\d|3[01])(0[1-9]|1[0-2])(20\d{2})\b/);
+    if (compDmy) return `${compDmy[1]}/${compDmy[2]}/${compDmy[3]}`;
+    return '';
+  }
+  function extractVentasReportDate(wb: any, depSheetName: string, hIdx: number, fileName: string): string {
+    const candidates: {dmy: string; score: number}[] = [];
+    const sheetOrder = [depSheetName, ...wb.SheetNames.filter((n: string) => n !== depSheetName)];
+    sheetOrder.forEach((sName: string, sIdx: number) => {
+      const ws = wb.Sheets[sName];
+      if (!ws || !ws['!ref'] || typeof XLSX === 'undefined') return;
+      const range = XLSX.utils.decode_range(ws['!ref']);
+      const maxR = sIdx === 0 ? Math.min(range.e.r, Math.max(hIdx + 1, 6)) : Math.min(range.e.r, 6);
+      const maxC = Math.min(range.e.c, 35);
+      for (let r = range.s.r; r <= maxR; r++) {
+        let rowHasKw = false;
+        for (let c = range.s.c; c <= maxC; c++) {
+          const cell = ws[XLSX.utils.encode_cell({r, c})];
+          if (!cell) continue;
+          const rawTxt = String(cell.w ?? cell.v ?? '');
+          if (/(fecha|reporte|corte|avance|dia|día|periodo|al\s+\d)/i.test(rawTxt)) {
+            rowHasKw = true;
+          }
+        }
+        for (let c = range.s.c; c <= maxC; c++) {
+          const cell = ws[XLSX.utils.encode_cell({r, c})];
+          if (!cell) continue;
+          let dmy = '';
+          const wStr = String(cell.w ?? '').trim();
+          if (cell.t === 'd' && cell.v instanceof Date && !isNaN(cell.v.getTime())) {
+            dmy = formatDMY(cell.v);
+          } else if (cell.t === 'n' && typeof cell.v === 'number' && cell.v > 36526 && cell.v < 73050 && !/\$/.test(wStr)) {
+            const zStr = String(cell.z || '');
+            if (/[dy]/i.test(zStr) || /[\/\-]/.test(wStr) || /(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic|jan|apr|aug|dec)/i.test(wStr)) {
+              dmy = formatDMY(cell.v);
+            }
+          } else {
+            dmy = parseReportDateFromText(wStr || String(cell.v ?? ''));
+          }
+          if (dmy) {
+            const cellKw = /(fecha|reporte|corte|avance|al\s+\d)/i.test(String(cell.w ?? cell.v ?? ''));
+            const score = (sIdx === 0 ? 100 : 50) + (rowHasKw ? 30 : 0) + (cellKw ? 20 : 0) - r * 2;
+            candidates.push({dmy, score});
+          }
+        }
+      }
+    });
+    if (candidates.length) {
+      candidates.sort((a, b) => b.score - a.score);
+      return candidates[0].dmy;
+    }
+    const fromName = parseReportDateFromText(fileName);
+    if (fromName) return fromName;
+    if (wb.Props?.ModifiedDate) {
+      const fromProp = formatDMY(wb.Props.ModifiedDate);
+      if (/^\d{2}\/\d{2}\/\d{4}$/.test(fromProp)) return fromProp;
+    }
+    return formatDMY(todayISO());
+  }
+  function getVentasReportDate() {
+    return State.meta.venReportDate || formatDMY(todayISO());
+  }
   function normalizeClientCode(raw: any) {
     const c = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!c) return '';
@@ -419,6 +558,7 @@ export function initMdSuite() {
       envMeta: 'Muestra cargada · Sube reporte diario (último semestre)',
       venMeta: 'Muestra cargada · Sube Avance Diario .xlsx',
       venPeriodLabel: 'Muestra / Base',
+      venReportDate: '',
       exHub: 'Muestra inicial (12 códigos)',
       cobHub: 'Muestra inicial (4 documentos)',
       envHub: 'Muestra inicial (4 guías)',
@@ -454,6 +594,7 @@ export function initMdSuite() {
     document.getElementById('metaThemeColor')?.setAttribute('content', dark ? '#09172B' : '#091E3A');
     const btn = document.getElementById('themeToggleBtn');
     if (btn) btn.textContent = dark ? '☀️' : '🌙';
+    updateSoundIcon();
   }
   function setThemeMode(mode: string) {
     State.themeMode = mode;
@@ -464,14 +605,176 @@ export function initMdSuite() {
   function toggleThemeQuick() {
     setThemeMode(isCurrentlyDark() ? 'LIGHT' : 'DARK');
   }
+  function updateSoundIcon() {
+    const prefs = getSoundPrefs();
+    const sBtn = document.getElementById('soundToggleBtn');
+    if (sBtn) {
+      sBtn.textContent = prefs.enabled ? '🔊' : '🔇';
+      sBtn.title = prefs.enabled ? 'Sonidos activados (toca para silenciar)' : 'Sonidos silenciados (toca para activar)';
+    }
+  }
+  function toggleSoundQuick() {
+    const cur = getSoundPrefs();
+    const next = setSoundPrefs({enabled: !cur.enabled});
+    updateSoundIcon();
+    if (next.enabled) playTabSwitchSound(State.tab, true);
+    toast(next.enabled ? 'Sonidos activados' : 'Sonidos silenciados');
+  }
+  function toggleSoundPref(key: keyof SoundPrefs) {
+    const cur = getSoundPrefs();
+    let next: SoundPrefs;
+    if (key === 'enabled') {
+      next = setSoundPrefs({enabled: !cur.enabled});
+    } else {
+      const nextVal = !cur[key];
+      next = setSoundPrefs({
+        [key]: nextVal,
+        ...(nextVal && !cur.enabled ? {enabled: true} : {}),
+      });
+    }
+    updateSoundIcon();
+    if (next.enabled && next[key]) {
+      if (key === 'tabSwitch') playTabSwitchSound(State.tab, true);
+      else if (key === 'uploadConfirm') playUploadSuccessSound(true);
+      else playButtonClickSound(true);
+    }
+    openAppInfoModal();
+  }
+  function attachButtonClickSoundListener() {
+    document.addEventListener(
+      'click',
+      (e: MouseEvent) => {
+        const target = e.target as HTMLElement | null;
+        if (!target) return;
+        const btn = target.closest('button, a.btn, .btn') as HTMLElement | null;
+        if (!btn) return;
+        if ((btn as HTMLButtonElement).disabled) return;
+        if (btn.classList.contains('nav-btn') || btn.classList.contains('clients-pill') || btn.classList.contains('md-switch') || btn.id === 'soundToggleBtn') {
+          return;
+        }
+        playButtonClickSound();
+      },
+      true,
+    );
+  }
   if (window.matchMedia) {
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
       if (State.themeMode === 'AUTO') applyTheme();
     });
   }
 
-  // ---------- Compartir por Menú Nativo (Web Share API + Portapapeles) ----------
-  async function shareViaSystemMenu(text: string, title = 'Refacciones MD') {
+  // ---------- Compartir Profesional: PDF + Imagen HD + Excel + Texto ----------
+  let activeShareState: {
+    doc: ShareDocPayload;
+    pngDataUrl: string;
+    pngFilename: string;
+    pdfBlob: Blob;
+    pdfUrl: string;
+    pdfFilename: string;
+    excelBlob?: Blob;
+    excelUrl?: string;
+    excelFilename?: string;
+  } | null = null;
+
+  function shareViaSystemMenu(text: string, title = 'Refacciones MD', customDoc?: ShareDocPayload) {
+    const doc: ShareDocPayload = customDoc
+      ? {
+          ...customDoc,
+          text,
+          userSignature: customDoc.userSignature || activeUserSignature(),
+          timestamp: customDoc.timestamp || nowStamp(),
+        }
+      : buildFallbackDocFromText(text, title, activeUserSignature(), nowStamp());
+
+    if (activeShareState?.pdfUrl) {
+      try {
+        URL.revokeObjectURL(activeShareState.pdfUrl);
+      } catch (_) {}
+    }
+    if (activeShareState?.excelUrl) {
+      try {
+        URL.revokeObjectURL(activeShareState.excelUrl);
+      } catch (_) {}
+    }
+
+    const png = renderSharePngDataUrl(doc);
+    const pdf = generateSharePdfBlob(doc);
+    const pdfUrl = URL.createObjectURL(pdf.blob);
+    const excelRes = doc.excelSheets?.length && typeof XLSX !== 'undefined' ? generateShareExcelBlob(doc, XLSX) : null;
+    const excelUrl = excelRes ? URL.createObjectURL(excelRes.blob) : undefined;
+
+    activeShareState = {
+      doc,
+      pngDataUrl: png.dataUrl,
+      pngFilename: png.filename,
+      pdfBlob: pdf.blob,
+      pdfUrl,
+      pdfFilename: pdf.filename,
+      excelBlob: excelRes?.blob,
+      excelUrl,
+      excelFilename: excelRes?.filename,
+    };
+
+    const excelRowHtml =
+      excelRes && excelUrl
+        ? `<div class="grid-2" style="margin-bottom:8px">
+            <button class="btn btn-purple" onclick="shareActiveExcel()">📊 Enviar Excel</button>
+            <a class="btn btn-sec btn-sm" style="min-height:46px" download="${esc(excelRes.filename)}" href="${excelUrl}">⬇️ Descargar Excel</a>
+          </div>`
+        : '';
+
+    openModal(`
+      <div class="sec-head">
+        <div>
+          <h3 class="sec-title">📤 Compartir Documento</h3>
+          <div style="font-size:11.5px;color:var(--muted)">PDF multipágina${excelRes ? ', Excel (.xlsx)' : ''} e Imagen HD (2000px) optimizados</div>
+        </div>
+        <button class="btn btn-sec btn-sm" onclick="closeModal()">✕</button>
+      </div>
+
+      <div class="subcard" style="padding:8px;margin-bottom:10px;background:#EEF2F7">
+        <img src="${png.dataUrl}" alt="Vista previa del documento" style="width:100%;display:block;border-radius:10px;border:1px solid var(--border)" />
+      </div>
+
+      <div class="grid-2" style="margin-bottom:8px">
+        <button class="btn btn-pri" onclick="shareActivePdf()">📄 Enviar PDF</button>
+        <button class="btn btn-green" onclick="shareActivePng()">🖼️ Enviar Imagen HD</button>
+      </div>
+      <div class="grid-2" style="margin-bottom:8px">
+        <a class="btn btn-sec btn-sm" download="${esc(pdf.filename)}" href="${pdfUrl}">⬇️ Descargar PDF</a>
+        <a class="btn btn-sec btn-sm" download="${esc(png.filename)}" href="${png.dataUrl}">⬇️ Descargar Imagen</a>
+      </div>
+      ${excelRowHtml}
+      <div class="grid-2">
+        <button class="btn btn-sec btn-sm" onclick="shareActiveText()">💬 Enviar Texto</button>
+        <button class="btn btn-sec btn-sm" onclick="copyActiveShareText()">📋 Copiar Texto</button>
+      </div>
+    `);
+  }
+
+  async function shareActivePdf() {
+    if (!activeShareState) return;
+    const file = new File([activeShareState.pdfBlob], activeShareState.pdfFilename, {type: 'application/pdf'});
+    await shareFileWithFallback(file, activeShareState.doc.title, toast);
+  }
+
+  async function shareActivePng() {
+    if (!activeShareState) return;
+    const file = await dataUrlToFile(activeShareState.pngDataUrl, activeShareState.pngFilename, 'image/png');
+    await shareFileWithFallback(file, activeShareState.doc.title, toast);
+  }
+
+  async function shareActiveExcel() {
+    if (!activeShareState?.excelBlob || !activeShareState.excelFilename) return;
+    const file = new File([activeShareState.excelBlob], activeShareState.excelFilename, {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    await shareFileWithFallback(file, activeShareState.doc.title, toast);
+  }
+
+  async function shareActiveText() {
+    if (!activeShareState) return;
+    const {text, title} = activeShareState.doc;
     try {
       if (navigator.clipboard) await navigator.clipboard.writeText(text);
     } catch (_) {}
@@ -484,6 +787,11 @@ export function initMdSuite() {
       }
     }
     toast('Texto copiado al portapapeles (listo para pegar en WhatsApp/Correo)');
+  }
+
+  function copyActiveShareText() {
+    if (!activeShareState) return;
+    copyText(activeShareState.doc.text, 'Texto copiado al portapapeles');
   }
   async function copyText(text: string, msg = 'Copiado al portapapeles') {
     try {
@@ -611,6 +919,7 @@ export function initMdSuite() {
     State.desglose = buildDesgloseFallback(State.sales, State.clients);
     State.meta.exMeta = 'Modo Demo · Catálogo de muestra';
     State.meta.venPeriodLabel = 'Demo (Muestra)';
+    State.meta.venReportDate = formatDMY(todayISO());
     State.auth = {
       ...State.auth,
       loggedIn: true,
@@ -637,14 +946,28 @@ export function initMdSuite() {
     const u = normalizeMdUserCode(uEl.value) || `MDUS-${String(State.mdusSeq).padStart(3, '0')}`;
     uEl.value = u;
     if (!name || !email) return toast('Completa Nombre completo, Correo y Usuario primero');
+    const refKey = computeActivationKey(name, email, u);
     const msg = [
       '*Solicitud de Llave de Activación · Refacciones MD*',
       `Nombre completo: *${name}*`,
       `Correo electrónico: *${email}*`,
       `Usuario solicitado: *${u}*`,
-      `Referencia de registro: ${computeActivationKey(name, email, u)}`,
+      `Referencia de registro: ${refKey}`,
     ].join('\n');
-    shareViaSystemMenu(msg, `Solicitud de Llave de Activación - ${u}`);
+    shareViaSystemMenu(msg, `Solicitud de Llave de Activación - ${u}`, {
+      title: 'Solicitud de Llave de Activación',
+      subtitle: 'Registro e Inicialización · Refacciones MD',
+      badge: u,
+      filenameBase: `Solicitud_Llave_${u}`,
+      text: msg,
+      meta: [
+        {label: 'Nombre Completo', value: name},
+        {label: 'Correo Electrónico', value: email},
+        {label: 'Usuario Solicitado', value: u},
+        {label: 'Referencia de Registro', value: refKey},
+      ],
+      note: 'Envía este documento al administrador (9616996331 / alberto.macalb@gmail.com) para recibir tu llave.',
+    });
   }
   function emailActivationRequest() {
     const name = (document.getElementById('actFullName') as HTMLInputElement).value.trim();
@@ -735,6 +1058,8 @@ export function initMdSuite() {
     if (nr) nr.innerHTML = makeBtns();
   }
   function selectTab(id: string) {
+    if (State.tab !== id) playTabSwitchSound(id);
+    else playButtonClickSound();
     State.tab = id;
     renderNavigation();
     renderTabContent();
@@ -814,63 +1139,18 @@ export function initMdSuite() {
       </div>`;
 
     if (State.exSub === 'CONSULTA') {
-      const disc = Math.min(100, Math.max(0, numVal(State.exSingleDisc)));
-      const cli = State.clients.find((c: any) => c.code === State.exSingleCli);
-      const cliLbl = cli ? `${cli.code} - ${cli.name}` : '';
-      const qN = norm(State.exSingleQ);
-      const matches = qN ? State.inventory.filter((it: any) => norm(it.code + ' ' + it.description).includes(qN)).slice(0, 40) : [];
-      const listHtml = !qN
-        ? `<div class="empty-box"><b>Escribe un código o nombre de refacción</b><div style="font-size:12.5px;margin-top:4px">Regla: Disponible solo con más de 1 pieza · Cliente: ${esc(cliLbl || 'Sin cliente')}</div></div>`
-        : !matches.length
-          ? `<div class="empty-box">Sin coincidencias para "${esc(State.exSingleQ)}"</div>`
-          : matches
-              .map((it: any, idx: number) => {
-                const ok = it.available > 1;
-                const descP = it.listPrice * ((100 - disc) / 100);
-                const ivaP = descP * 1.16;
-                const msg = [
-                  '*Consulta de refacción Refacciones MD*',
-                  ...(cliLbl ? [`Cliente: *${cliLbl}*`] : []),
-                  `Código: *${it.code}*`,
-                  `Descripción: ${it.description}`,
-                  disc > 0
-                    ? `Descuento: *${disc}%*\nPrecio c/desc. (s/IVA): *${money(descP)}*\nPrecio c/desc. e IVA (16%): *${money(ivaP)}*`
-                    : `Precio c/IVA (16%): *${money(ivaP)}*`,
-                  `Estatus: *${ok ? 'DISPONIBLE' : 'NO DISPONIBLE POR EL MOMENTO'}*`,
-                ].join('\n');
-                (window as any)['_exMsg_' + idx] = msg;
-                return `<div class="card ${ok ? 'green' : 'amber'}">
-              <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
-                <div>
-                  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-                    <span class="mono" style="font-weight:800;color:var(--primary)">${esc(it.code)}</span>
-                    <span class="badge ${ok ? 'b-ok' : 'b-warn'}">${ok ? `DISPONIBLE (${it.available} pzas)` : `NO DISP. (${it.available} pza)`}</span>
-                  </div>
-                  <div style="font-weight:700;margin:4px 0">${esc(it.description)}</div>
-                  <div style="font-size:12px;color:var(--muted)">P. Lista: ${money(it.listPrice)} → c/IVA (16%): ${money(ivaP)}</div>
-                </div>
-                <div class="head-font" style="font-weight:800;font-size:20px">${money(disc > 0 ? descP : ivaP)}</div>
-              </div>
-              <div class="grid-2" style="margin-top:10px">
-                <button class="btn btn-sec btn-sm" onclick="copyText(window['_exMsg_${idx}'],'Texto copiado')">📋 Copiar p/ Cliente</button>
-                <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(window['_exMsg_${idx}'],'Consulta · ${esc(it.code)}')">📤 Compartir Cliente</button>
-              </div>
-            </div>`;
-              })
-              .join('');
-
       return (
         header +
         `<div class="split-2">
         <div class="card">
           <label class="field-lbl">Cliente para cotización (A-Z)</label>
-          <select class="sel" style="margin-bottom:8px" onchange="State.exSingleCli=this.value;renderTabContent()">${clientOptionsHtml(State.exSingleCli)}</select>
+          <select class="sel" style="margin-bottom:8px" onchange="State.exSingleCli=this.value;updateExSingleResultsOnly()">${clientOptionsHtml(State.exSingleCli)}</select>
           <label class="field-lbl">Descuento sobre precio de lista (%)</label>
-          <input class="inp" type="number" step="0.5" placeholder="0 (sin descuento)" value="${esc(State.exSingleDisc)}" oninput="State.exSingleDisc=this.value" style="margin-bottom:8px" />
+          <input class="inp" type="number" step="0.5" placeholder="0 (sin descuento)" value="${esc(State.exSingleDisc)}" oninput="State.exSingleDisc=this.value;updateExSingleResultsOnly()" style="margin-bottom:8px" />
           <label class="field-lbl">Buscar código o descripción</label>
-          <input class="inp" type="search" placeholder="Ej. 01170111, balero, reten..." value="${esc(State.exSingleQ)}" oninput="State.exSingleQ=this.value;renderTabContent()" />
+          <input class="inp" type="search" placeholder="Ej. 01170111, balero, reten..." value="${esc(State.exSingleQ)}" oninput="State.exSingleQ=this.value;updateExSingleResultsOnly()" />
         </div>
-        <div>${listHtml}</div>
+        <div id="exSingleResultsArea">${renderExSingleResultsHtml()}</div>
       </div>`
       );
     }
@@ -921,7 +1201,7 @@ export function initMdSuite() {
             <textarea class="txa mono" readonly style="min-height:74px;margin-bottom:8px">${esc(res.mySimpleListText)}</textarea>
             <div class="grid-2">
               <button class="btn btn-sec btn-sm" onclick="copyText(State.batchRes.mySimpleListText,'Listado copiado')">📋 Copiar</button>
-              <button class="btn btn-purple btn-sm" onclick="shareViaSystemMenu(State.batchRes.mySimpleListText,'Listado Códigos')">📤 Compartir</button>
+              <button class="btn btn-purple btn-sm" onclick="shareViaSystemMenu(State.batchRes.mySimpleListText,'Listado Códigos',State.batchRes.mySimpleDoc)">📤 Compartir</button>
             </div>
           </div>
           <div class="card cyan">
@@ -929,7 +1209,7 @@ export function initMdSuite() {
             <textarea class="txa mono" readonly style="min-height:94px;margin-bottom:8px">${esc(res.simpleWaText)}</textarea>
             <div class="grid-2">
               <button class="btn btn-sec btn-sm" onclick="copyText(State.batchRes.simpleWaText,'Listado simple copiado')">📋 Copiar Listado</button>
-              <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(State.batchRes.simpleWaText,'Cotización · Refacciones MD')">📤 Compartir</button>
+              <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(State.batchRes.simpleWaText,'Cotización · Refacciones MD',State.batchRes.clientDoc)">📤 Compartir</button>
             </div>
           </div>`;
 
@@ -953,8 +1233,6 @@ export function initMdSuite() {
       );
     }
 
-    const pq = norm(State.pubQ);
-    const pubMatches = pq ? State.inventory.filter((it: any) => norm(it.code + ' ' + it.description).includes(pq)).slice(0, 30) : [];
     const cartItems = Array.from(State.pubCart.values()) as any[];
     const orderText = buildPublicOrderText();
     return (
@@ -965,19 +1243,9 @@ export function initMdSuite() {
           <div class="sec-head"><h3 class="sec-title">Catálogo Público (Sin Precios / Stock)</h3><span class="badge b-info">Link Clientes</span></div>
           <p style="font-size:12px;color:var(--muted);margin:0 0 8px 0">Exporta un HTML offline para que tus clientes armen su pedido o arma el listado aquí mismo.</p>
           <button class="btn btn-pri btn-sm" style="width:100%;margin-bottom:10px" onclick="downloadStandalonePublicHtml()">⬇️ Descargar HTML Público Offline</button>
-          <input class="inp" type="search" placeholder="Buscar código o descripción..." value="${esc(State.pubQ)}" oninput="State.pubQ=this.value;renderTabContent()" />
+          <input class="inp" type="search" placeholder="Buscar código o descripción..." value="${esc(State.pubQ)}" oninput="State.pubQ=this.value;updateExPubResultsOnly()" />
         </div>
-        ${pubMatches
-          .map((it: any) => {
-            const ok = it.available > 1;
-            return `<div class="card ${ok ? 'green' : 'amber'}">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-              <div><span class="mono" style="font-weight:800;color:var(--primary)">${esc(it.code)}</span> <span class="badge ${ok ? 'b-ok' : 'b-warn'}">${ok ? 'DISPONIBLE' : 'NO DISP.'}</span><div style="font-weight:700;margin-top:3px">${esc(it.description)}</div></div>
-              <button class="btn btn-pri btn-sm" onclick="addToPublicCart('${esc(it.code)}')">+ Sumar</button>
-            </div>
-          </div>`;
-          })
-          .join('')}
+        <div id="exPubResultsArea">${renderExPubResultsHtml()}</div>
       </div>
       <div class="card green">
         <div class="sec-head"><h3 class="sec-title">Listado de Piezas (${cartItems.length})</h3><button class="btn btn-sec btn-sm" onclick="State.pubCart.clear();renderTabContent()">Limpiar</button></div>
@@ -1003,10 +1271,109 @@ export function initMdSuite() {
         </div>
         <textarea class="txa" placeholder="Comentarios opcionales..." oninput="State.pubComments=this.value" style="min-height:56px;margin-bottom:8px">${esc(State.pubComments)}</textarea>
         <textarea class="txa mono" readonly style="min-height:105px;margin-bottom:8px">${esc(orderText)}</textarea>
-        <button class="btn btn-green" style="width:100%" onclick="if(!State.pubCart.size)toast('Agrega al menos una pieza');else shareViaSystemMenu(buildPublicOrderText(),'Solicitud de Refacciones')">📤 Compartir Pedido</button>
+        <button class="btn btn-green" style="width:100%" onclick="if(!State.pubCart.size)toast('Agrega al menos una pieza');else shareViaSystemMenu(buildPublicOrderText(),'Solicitud de Refacciones',buildPublicOrderDoc())">📤 Compartir Pedido</button>
       </div>
     </div>`
     );
+  }
+
+  function renderExSingleResultsHtml() {
+    const disc = Math.min(100, Math.max(0, numVal(State.exSingleDisc)));
+    const cli = State.clients.find((c: any) => c.code === State.exSingleCli);
+    const cliLbl = cli ? `${cli.code} - ${cli.name}` : '';
+    const qN = norm(State.exSingleQ);
+    const matches = qN ? State.inventory.filter((it: any) => norm(it.code + ' ' + it.description).includes(qN)).slice(0, 40) : [];
+    if (!qN) {
+      return `<div class="empty-box"><b>Escribe un código o nombre de refacción</b><div style="font-size:12.5px;margin-top:4px">Regla: Disponible solo con más de 1 pieza · Cliente: ${esc(cliLbl || 'Sin cliente')}</div></div>`;
+    }
+    if (!matches.length) {
+      return `<div class="empty-box">Sin coincidencias para "${esc(State.exSingleQ)}"</div>`;
+    }
+    return matches
+      .map((it: any, idx: number) => {
+        const ok = it.available > 1;
+        const descP = it.listPrice * ((100 - disc) / 100);
+        const ivaP = descP * 1.16;
+        const msg = [
+          '*Consulta de refacción Refacciones MD*',
+          ...(cliLbl ? [`Cliente: *${cliLbl}*`] : []),
+          `Código: *${it.code}*`,
+          `Descripción: ${it.description}`,
+          disc > 0
+            ? `Descuento: *${disc}%*\nPrecio c/desc. (s/IVA): *${money(descP)}*\nPrecio c/desc. e IVA (16%): *${money(ivaP)}*`
+            : `Precio c/IVA (16%): *${money(ivaP)}*`,
+          `Estatus: *${ok ? 'DISPONIBLE' : 'NO DISPONIBLE POR EL MOMENTO'}*`,
+        ].join('\n');
+        (window as any)['_exMsg_' + idx] = msg;
+        (window as any)['_exDoc_' + idx] = {
+          title: 'Cotización de Refacción',
+          subtitle: cliLbl || 'Consulta Individual de Disponibilidad y Precio',
+          badge: ok ? 'DISPONIBLE' : 'NO DISPONIBLE',
+          filenameBase: `Cotizacion_${it.code}`,
+          text: msg,
+          meta: [
+            ...(cliLbl ? [{label: 'Cliente', value: cliLbl}] : []),
+            {label: 'Código', value: it.code},
+            {label: 'Estatus', value: ok ? 'DISPONIBLE' : 'NO DISPONIBLE POR EL MOMENTO'},
+          ],
+          kpis: [
+            ...(disc > 0 ? [{label: 'Descuento', value: `${disc}%`, tone: 'cyan' as const}] : []),
+            {label: 'Precio s/IVA', value: money(descP), tone: 'primary' as const},
+            {label: 'Precio c/IVA (16%)', value: money(ivaP), tone: ok ? ('green' as const) : ('amber' as const)},
+          ],
+          columns: [
+            {header: 'Código', align: 'left', widthWeight: 22, mono: true},
+            {header: 'Descripción', align: 'left', widthWeight: 42},
+            {header: 'Precio s/IVA', align: 'right', widthWeight: 18},
+            {header: 'Precio c/IVA', align: 'right', widthWeight: 18},
+          ],
+          rows: [[it.code, it.description, money(descP), money(ivaP)]],
+          note: 'Precios calculados con IVA del 16% incluido. Las existencias pueden variar sin previo aviso.',
+        } satisfies ShareDocPayload;
+        return `<div class="card ${ok ? 'green' : 'amber'}">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
+        <div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <span class="mono" style="font-weight:800;color:var(--primary)">${esc(it.code)}</span>
+            <span class="badge ${ok ? 'b-ok' : 'b-warn'}">${ok ? `DISPONIBLE (${it.available} pzas)` : `NO DISP. (${it.available} pza)`}</span>
+          </div>
+          <div style="font-weight:700;margin:4px 0">${esc(it.description)}</div>
+          <div style="font-size:12px;color:var(--muted)">P. Lista: ${money(it.listPrice)} → c/IVA (16%): ${money(ivaP)}</div>
+        </div>
+        <div class="head-font" style="font-weight:800;font-size:20px">${money(disc > 0 ? descP : ivaP)}</div>
+      </div>
+      <div class="grid-2" style="margin-top:10px">
+        <button class="btn btn-sec btn-sm" onclick="copyText(window['_exMsg_${idx}'],'Texto copiado')">📋 Copiar p/ Cliente</button>
+        <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(window['_exMsg_${idx}'],'Consulta · ${esc(it.code)}',window['_exDoc_${idx}'])">📤 Compartir Cliente</button>
+      </div>
+    </div>`;
+      })
+      .join('');
+  }
+  function updateExSingleResultsOnly() {
+    const el = document.getElementById('exSingleResultsArea');
+    if (el) el.innerHTML = renderExSingleResultsHtml();
+    else renderTabContent();
+  }
+  function renderExPubResultsHtml() {
+    const pq = norm(State.pubQ);
+    const pubMatches = pq ? State.inventory.filter((it: any) => norm(it.code + ' ' + it.description).includes(pq)).slice(0, 30) : [];
+    return pubMatches
+      .map((it: any) => {
+        const ok = it.available > 1;
+        return `<div class="card ${ok ? 'green' : 'amber'}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <div><span class="mono" style="font-weight:800;color:var(--primary)">${esc(it.code)}</span> <span class="badge ${ok ? 'b-ok' : 'b-warn'}">${ok ? 'DISPONIBLE' : 'NO DISP.'}</span><div style="font-weight:700;margin-top:3px">${esc(it.description)}</div></div>
+          <button class="btn btn-pri btn-sm" onclick="addToPublicCart('${esc(it.code)}')">+ Sumar</button>
+        </div>
+      </div>`;
+      })
+      .join('');
+  }
+  function updateExPubResultsOnly() {
+    const el = document.getElementById('exPubResultsArea');
+    if (el) el.innerHTML = renderExPubResultsHtml();
+    else renderTabContent();
   }
 
   function processBatchQuote() {
@@ -1066,7 +1433,79 @@ export function initMdSuite() {
     const ordered = [...availWa, ...unavailWa].map((l, i) => `${i + 1}. ${l}`).join('\n');
     const simpleWaText = `*Revisión de códigos Refacciones MD${disc > 0 ? ` (Desc. ${disc}% sobre precio lista)` : ''}*${cliLbl ? `\nCliente: *${cliLbl}*` : ''}\n\n${ordered}\n\nPrecios calculados con descuento e IVA del 16% incluido. Las existencias pueden variar.`;
     const mySimpleListText = (avail.length ? avail.map((a) => `${a.code} ${a.billQty}`) : Array.from(agg.entries()).map(([k, v]) => `${k} ${v}`)).join('\n');
-    State.batchRes = {clientLabel: cliLbl, discPct: disc, totalCot, avail, unavail, simpleWaText, mySimpleListText};
+
+    const clientDocRows: string[][] = [
+      ...avail.map((a, idx) => [
+        String(idx + 1),
+        a.code,
+        a.desc,
+        String(a.billQty),
+        money(a.unitPrice),
+        money(a.subtotal),
+        a.missingQty > 0 ? `DISPONIBLE (Faltan ${a.missingQty})` : 'DISPONIBLE',
+      ]),
+      ...unavail
+        .filter((u) => !u.partial)
+        .map((u, idx) => [
+          String(avail.length + idx + 1),
+          u.code,
+          u.desc,
+          String(u.reqQty),
+          '—',
+          '—',
+          'NO DISPONIBLE',
+        ]),
+    ];
+
+    const clientDoc: ShareDocPayload = {
+      title: 'Cotización por Lote de Refacciones',
+      subtitle: cliLbl || 'Cliente General · Refacciones MD',
+      badge: disc > 0 ? `DESC. ${disc}%` : 'COTIZACIÓN',
+      filenameBase: `Cotizacion_Lote_${cli ? cli.code : 'RefaccionesMD'}`,
+      text: simpleWaText,
+      meta: [
+        {label: 'Cliente', value: cliLbl || 'Cliente General'},
+        {label: 'Condición', value: disc > 0 ? `${disc}% de descuento + IVA (16%)` : 'Precio Lista + IVA (16%)'},
+      ],
+      kpis: [
+        {label: 'Disponibles', value: String(avail.length), tone: 'green'},
+        {label: 'No Disp.', value: String(unavail.length), tone: unavail.length ? 'amber' : 'cyan'},
+        {label: 'Total Cotizado', value: money(totalCot), tone: 'primary'},
+      ],
+      columns: [
+        {header: '#', align: 'center', widthWeight: 6},
+        {header: 'Código', align: 'left', widthWeight: 16, mono: true},
+        {header: 'Descripción', align: 'left', widthWeight: 32},
+        {header: 'Cant.', align: 'center', widthWeight: 8},
+        {header: 'Unit c/IVA', align: 'right', widthWeight: 13},
+        {header: 'Subtotal', align: 'right', widthWeight: 13},
+        {header: 'Estatus', align: 'center', widthWeight: 12},
+      ],
+      rows: clientDocRows,
+      totalRow: {label: 'Total Cotización (IVA 16% Incluido)', value: money(totalCot)},
+      note: 'Precios calculados con descuento e IVA del 16% incluido. Las existencias pueden variar al momento de surtir.',
+    };
+
+    const mySimpleDoc: ShareDocPayload = {
+      title: 'Listado Interno de Códigos',
+      subtitle: cliLbl || 'Pedido / Surtido Interno',
+      badge: `${avail.length || agg.size} CÓDIGOS`,
+      filenameBase: `Listado_Codigos_${cli ? cli.code : 'MD'}`,
+      text: mySimpleListText,
+      meta: cliLbl ? [{label: 'Cliente', value: cliLbl}] : undefined,
+      columns: [
+        {header: '#', align: 'center', widthWeight: 10},
+        {header: 'Código', align: 'left', widthWeight: 25, mono: true},
+        {header: 'Descripción', align: 'left', widthWeight: 45},
+        {header: 'Cant.', align: 'center', widthWeight: 10},
+        {header: 'Stock', align: 'center', widthWeight: 10},
+      ],
+      rows: avail.length
+        ? avail.map((a, idx) => [String(idx + 1), a.code, a.desc, String(a.billQty), String(a.stock)])
+        : Array.from(agg.entries()).map(([k, v], idx) => [String(idx + 1), k, 'Código solicitado', String(v), '—']),
+    };
+
+    State.batchRes = {clientLabel: cliLbl, discPct: disc, totalCot, avail, unavail, simpleWaText, mySimpleListText, clientDoc, mySimpleDoc};
     renderTabContent();
   }
   function addToPublicCart(code: string) {
@@ -1100,6 +1539,35 @@ export function initMdSuite() {
       State.meta.exActStamp ? `ACT: ${State.meta.exActStamp}` : 'ACT: No Actualizado',
     ].join('\n');
   }
+  function buildPublicOrderDoc(): ShareDocPayload {
+    const items = Array.from(State.pubCart.values()) as any[];
+    const totalPiezas = items.reduce((s, x) => s + x.qty, 0);
+    return {
+      title: 'Solicitud de Refacciones',
+      subtitle: 'Pedido Levantado desde Catálogo de Clientes',
+      badge: `${items.length} PARTIDAS`,
+      filenameBase: `Solicitud_Refacciones_${State.pubName.trim() || 'Cliente'}`,
+      text: buildPublicOrderText(),
+      meta: [
+        {label: 'Cliente / Solicitante', value: State.pubName.trim() || 'No especificado'},
+        {label: 'Teléfono de Contacto', value: State.pubPhone.trim() || 'No especificado'},
+        ...(State.pubComments.trim() ? [{label: 'Comentarios', value: State.pubComments.trim()}] : []),
+      ],
+      kpis: [
+        {label: 'Códigos', value: String(items.length), tone: 'primary'},
+        {label: 'Total Piezas', value: String(totalPiezas), tone: 'cyan'},
+      ],
+      columns: [
+        {header: '#', align: 'center', widthWeight: 8},
+        {header: 'Código', align: 'left', widthWeight: 20, mono: true},
+        {header: 'Descripción', align: 'left', widthWeight: 42},
+        {header: 'Cant.', align: 'center', widthWeight: 10},
+        {header: 'Estatus', align: 'center', widthWeight: 20},
+      ],
+      rows: items.map((x, i) => [String(i + 1), x.code, x.desc, String(x.qty), x.available ? 'DISPONIBLE' : 'NO DISPONIBLE']),
+      note: State.meta.exActStamp ? `Actualización de inventario: ${State.meta.exActStamp}` : 'Inventario sujeto a confirmación.',
+    };
+  }
   function openUnavailMailModal() {
     const r = State.batchRes;
     if (!r || !r.unavail.length) return;
@@ -1119,55 +1587,7 @@ export function initMdSuite() {
   function generateBatchPng() {
     const r = State.batchRes;
     if (!r) return;
-    const c = document.createElement('canvas');
-    const w = 780;
-    const h = 190 + r.avail.length * 62 + 50;
-    c.width = w;
-    c.height = h;
-    const ctx = c.getContext('2d');
-    if (!ctx) return;
-    ctx.fillStyle = '#EEF2F7';
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#091E3A';
-    ctx.fillRect(0, 0, w, 92);
-    ctx.fillStyle = '#38BDF8';
-    ctx.font = 'bold 14px sans-serif';
-    ctx.fillText('REFACCIONES MD · COTIZACIÓN POR LOTE', 24, 30);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 24px sans-serif';
-    ctx.fillText(r.clientLabel || 'Cliente General', 24, 64);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#4ADE80';
-    ctx.fillText(money(r.totalCot), w - 24, 64);
-    ctx.textAlign = 'left';
-    let y = 112;
-    r.avail.forEach((a: any, i: number) => {
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(20, y, w - 40, 52);
-      ctx.fillStyle = '#0B5ED7';
-      ctx.fillRect(20, y, 6, 52);
-      ctx.fillStyle = '#0B5ED7';
-      ctx.font = 'bold 14px monospace';
-      ctx.fillText(`${i + 1}. ${a.code} (${a.billQty} pzas)`, 36, y + 22);
-      ctx.fillStyle = '#10223B';
-      ctx.font = '13px sans-serif';
-      ctx.fillText(a.desc.slice(0, 55), 36, y + 42);
-      ctx.textAlign = 'right';
-      ctx.font = 'bold 16px sans-serif';
-      ctx.fillText(money(a.subtotal), w - 34, y + 32);
-      ctx.textAlign = 'left';
-      y += 62;
-    });
-    ctx.fillStyle = '#5A6E89';
-    ctx.font = 'bold 12px sans-serif';
-    ctx.fillText(`Generado: ${nowStamp()} · ${activeUserSignature()} · Las existencias pueden variar.`, 24, h - 18);
-    const url = c.toDataURL('image/png');
-    openModal(`<div class="sec-head"><h3 class="sec-title">Cotización PNG</h3><button class="btn btn-sec btn-sm" onclick="closeModal()">✕</button></div>
-      <img src="${url}" style="width:100%;border-radius:12px;border:1px solid var(--border);margin-bottom:10px"/>
-      <div class="grid-2">
-        <a class="btn btn-pri" download="Cotizacion_Lote_RefaccionesMD.png" href="${url}">⬇️ Descargar PNG</a>
-        <button class="btn btn-sec" onclick="window.print()">🖨️ Imprimir / PDF</button>
-      </div>`);
+    shareViaSystemMenu(r.simpleWaText, 'Cotización · Refacciones MD', r.clientDoc);
   }
   function downloadStandalonePublicHtml() {
     const rows = State.inventory.map((it: any) => [it.code, it.description, it.available > 1 ? 2 : 0]);
@@ -1224,7 +1644,7 @@ export function initMdSuite() {
           ${State.cobExtraSheets.length ? `<div class="chip-scroll">${State.cobExtraSheets.map((s: any, i: number) => `<button class="chip active" onclick="State.cobExtraSheets.splice(${i},1);renderTabContent()">${esc(s.tabName)} ✕</button>`).join('')}</div>` : ''}
           <div class="grid-2" style="margin-bottom:10px">
             <button class="btn btn-pri btn-sm" onclick="openCobMailTableModal(-1)">📊 Tabla p/ Correo</button>
-            <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(State.cobRes.allWaText,'Documentos por cobrar')">📤 Compartir Listado</button>
+            <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(State.cobRes.allWaText,'Documentos por cobrar',State.cobRes.allDoc)">📤 Compartir Listado</button>
           </div>
           ${res.grouped
             .map(
@@ -1246,7 +1666,7 @@ export function initMdSuite() {
               .join('')}
             <div class="grid-2" style="margin-top:10px">
               <button class="btn btn-sec btn-sm" onclick="openCobMailTableModal(${gi})">📊 Tabla</button>
-              <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(State.cobRes.grouped[${gi}].waText,'Cobranza · ${esc(g.code)}')">📤 Compartir</button>
+              <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(State.cobRes.grouped[${gi}].waText,'Cobranza · ${esc(g.code)}',State.cobRes.grouped[${gi}].doc)">📤 Compartir</button>
             </div>
           </div>`,
             )
@@ -1348,20 +1768,78 @@ export function initMdSuite() {
       if (!gMap.has(r.clientCode)) gMap.set(r.clientCode, []);
       gMap.get(r.clientCode)!.push(r);
     });
+    const periodLabel = State.cobPeriod === 'ALL' ? 'Todas las fechas' : State.cobPeriod === 'MONTH' ? State.cobMonth : Array.from(days).map(formatDMY).join(', ');
     const grouped = Array.from(gMap.entries()).map(([code, docs]) => {
       const total = docs.reduce((s, d) => s + d.amount, 0);
       const name = cMap.get(code) || docs[0].clientName;
       const waText =
         `*Estado de entregas por cobrar · Refacciones MD*\nCliente: *${code} - ${name}*\nTotal: *${money(total)}*\n\n` +
         docs.map((d) => `• ${d.serie} *${d.docNumber}* (${d.docDate}${d.reference ? ` | Ref: ${d.reference}` : ''}): ${money(d.amount)}`).join('\n');
-      return {code, name, docs, total, waText};
+      const doc: ShareDocPayload = {
+        title: 'Estado de Entregas por Cobrar',
+        subtitle: `${code} · ${name}`,
+        badge: `${docs.length} DOC(S)`,
+        filenameBase: `Cobranza_${code}`,
+        text: waText,
+        meta: [
+          {label: 'Cliente', value: `${code} - ${name}`},
+          {label: 'Período Consultado', value: periodLabel},
+        ],
+        kpis: [
+          {label: 'Documentos', value: String(docs.length), tone: 'cyan'},
+          {label: 'Total por Cobrar', value: money(total), tone: 'primary'},
+        ],
+        columns: [
+          {header: 'Serie', align: 'left', widthWeight: 14},
+          {header: 'Nº Doc', align: 'left', widthWeight: 15, mono: true},
+          {header: 'Fecha', align: 'center', widthWeight: 15},
+          {header: 'Referencia', align: 'left', widthWeight: 36, mono: true},
+          {header: 'Importe', align: 'right', widthWeight: 20},
+        ],
+        rows: docs.map((d) => [d.serie, d.docNumber, formatDMY(d.docDate), d.reference || '—', money(d.amount)]),
+        totalRow: {label: 'Total Saldo por Cobrar', value: money(total)},
+        note: 'Ordenado del documento más antiguo al más reciente.',
+      };
+      return {code, name, docs, total, waText, doc};
     });
     const totalAmount = filtered.reduce((s: number, d: any) => s + d.amount, 0);
-    const periodLabel = State.cobPeriod === 'ALL' ? 'Todas las fechas' : State.cobPeriod === 'MONTH' ? State.cobMonth : Array.from(days).map(formatDMY).join(', ');
     const allWaText =
       `*Documentos por cobrar Refacciones MD (${periodLabel})*\nTotal: ${money(totalAmount)}\n\n` +
       filtered.map((r: any) => `${r.docNumber} | ${cMap.get(r.clientCode) || r.clientName} | ${money(r.amount)}`).join('\n');
-    State.cobRes = {grouped, allFiltered: filtered, totalAmount, periodLabel, allWaText};
+    const allDoc: ShareDocPayload = {
+      title: 'Concentrado de Documentos por Cobrar',
+      subtitle: `Filtro: ${periodLabel} · Serie: ${State.cobSerie === 'ALL' ? 'Todas' : State.cobSerie}`,
+      badge: `${filtered.length} DOCS`,
+      filenameBase: `Concentrado_Cobranza_${todayISO()}`,
+      text: allWaText,
+      meta: [
+        {label: 'Período', value: periodLabel},
+        {label: 'Serie', value: State.cobSerie === 'ALL' ? 'Todas' : State.cobSerie},
+      ],
+      kpis: [
+        {label: 'Clientes', value: String(grouped.length), tone: 'primary'},
+        {label: 'Documentos', value: String(filtered.length), tone: 'cyan'},
+        {label: 'Total General', value: money(totalAmount), tone: 'green'},
+      ],
+      columns: [
+        {header: 'Serie', align: 'left', widthWeight: 13},
+        {header: 'Entrega', align: 'left', widthWeight: 13, mono: true},
+        {header: 'Cliente', align: 'left', widthWeight: 34},
+        {header: 'Fecha', align: 'center', widthWeight: 13},
+        {header: 'Referencia', align: 'left', widthWeight: 13, mono: true},
+        {header: 'Monto', align: 'right', widthWeight: 14},
+      ],
+      rows: filtered.map((r: any) => [
+        r.serie,
+        r.docNumber,
+        `${r.clientCode} · ${cMap.get(r.clientCode) || r.clientName}`,
+        formatDMY(r.docDate),
+        r.reference || '—',
+        money(r.amount),
+      ]),
+      totalRow: {label: `Total General (${filtered.length} documentos)`, value: money(totalAmount)},
+    };
+    State.cobRes = {grouped, allFiltered: filtered, totalAmount, periodLabel, allWaText, allDoc};
     renderTabContent();
   }
   function addCobExtraSheet() {
@@ -1486,7 +1964,7 @@ export function initMdSuite() {
           .join('')}
         <div class="grid-2" style="margin-top:10px">
           <button class="btn btn-sec btn-sm" onclick="copyText(State.envGroups[${gi}].waText,'Guía copiada')">📋 Copiar</button>
-          <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(State.envGroups[${gi}].waText,'Guía · ${esc(g.clientCode)}')">📤 Compartir</button>
+          <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(State.envGroups[${gi}].waText,'Guía · ${esc(g.clientCode)}',State.envGroups[${gi}].doc)">📤 Compartir</button>
         </div>
       </div>`,
             )
@@ -1540,15 +2018,43 @@ export function initMdSuite() {
         const totalBoxes = list.reduce((s, x) => s + (parseInt(String(x.boxes).replace(/\D/g, ''), 10) || 0), 0);
         const carriers = Array.from(new Set(list.map((x) => x.carrier)));
         const recipients = Array.from(new Set(list.map((x) => x.recipient).filter(Boolean)));
+        const cName = cMap.get(f.clientCode) || f.clientName;
         const waText = [
           `*${list.length > 1 ? 'Guías de envío Refacciones MD' : 'Guía de envío Refacciones MD'}*`,
-          `Cliente: *${f.clientCode} - ${cMap.get(f.clientCode) || f.clientName}*`,
+          `Cliente: *${f.clientCode} - ${cName}*`,
           ...(recipients.length ? [`Destinatario: *${recipients.join(' / ')}*`] : []),
           `Fecha: *${f.shipDate}*${totalBoxes ? ` · Total: *${totalBoxes} caja(s)*` : ''}`,
           '',
           ...list.map((it, i) => `${list.length > 1 ? `${i + 1}. ` : '• '}*${it.carrier}* | Guía: *${it.guide}*${it.reference ? ` | ${it.reference}` : ''}`),
         ].join('\n');
-        return {clientCode: f.clientCode, clientName: cMap.get(f.clientCode) || f.clientName, date: f.shipDate || 'Sin fecha', items: list, carriers, recipients, totalBoxes, waText};
+        const doc: ShareDocPayload = {
+          title: list.length > 1 ? 'Guías de Envío de Refacciones' : 'Guía de Envío de Refacciones',
+          subtitle: `${f.clientCode} · ${cName}`,
+          badge: carriers.join(' / '),
+          filenameBase: `Guia_${f.clientCode}_${f.shipDate || todayISO()}`,
+          text: waText,
+          meta: [
+            {label: 'Cliente', value: `${f.clientCode} - ${cName}`},
+            {label: 'Fecha de Envío', value: formatDMY(f.shipDate) || 'Sin fecha'},
+            ...(recipients.length ? [{label: 'Destinatario', value: recipients.join(' / ')}] : []),
+            {label: 'Resumen', value: `${list.length} guía(s)${totalBoxes ? ` · ${totalBoxes} caja(s)` : ''}`},
+          ],
+          columns: [
+            {header: 'Paquetería', align: 'left', widthWeight: 20},
+            {header: 'Guía', align: 'left', widthWeight: 24, mono: true},
+            {header: 'Referencia / Rastreo', align: 'left', widthWeight: 32, mono: true},
+            {header: 'Cajas', align: 'center', widthWeight: 10},
+            {header: 'Estatus', align: 'center', widthWeight: 14},
+          ],
+          rows: list.map((it) => [
+            it.carrier,
+            it.guide,
+            it.reference || it.tracking || '—',
+            it.boxes || '1',
+            it.status || 'EN RUTA',
+          ]),
+        };
+        return {clientCode: f.clientCode, clientName: cName, date: f.shipDate || 'Sin fecha', items: list, carriers, recipients, totalBoxes, waText, doc};
       })
       .sort((a, b) => b.date.localeCompare(a.date) || a.clientCode.localeCompare(b.clientCode))
       .slice(0, 60);
@@ -1559,20 +2065,328 @@ export function initMdSuite() {
   /* ============================================================================
      4. VENTAS & DESGLOSE BGP / BGO
   ============================================================================ */
+  function renderCategoryGridHtml(item: any) {
+    const cats = [
+      {name: 'Refacciones', r: item.rRef || 0, o: item.oRef || 0},
+      {name: 'Mantenimiento', r: item.rMan || 0, o: item.oMan || 0},
+      {name: 'Desgaste', r: item.rDes || 0, o: item.oDes || 0},
+      {name: 'Lubricante', r: item.rLub || 0, o: item.oLub || 0},
+    ];
+    return `<div class="ven-cat-grid">${cats
+      .map((c) => {
+        const p = pctInt(c.r, c.o);
+        const fPct = c.o > 0 ? Math.max(0, 100 - p) : 0;
+        const fAmt = Math.max(0, c.o - c.r);
+        const exc = c.o > 0 && c.r > c.o ? c.r - c.o : 0;
+        const barCol = p >= 80 ? 'var(--green)' : p >= 40 ? 'var(--cyan)' : 'var(--amber)';
+        const pctCol = p >= 80 ? 'var(--green-text)' : p >= 40 ? 'var(--primary)' : 'var(--red-text)';
+        const statusLine =
+          c.o <= 0 && c.r > 0
+            ? `<span style="color:var(--green-text)">Sin obj. · ${money(c.r)}</span>`
+            : fAmt > 0
+              ? `<span style="color:var(--red-text)">Falta ${fPct}% · ${money(fAmt)}</span>`
+              : exc > 0
+                ? `<span style="color:var(--green-text)">Cumplido (+${money(exc)})</span>`
+                : c.o > 0
+                  ? `<span style="color:var(--green-text)">Meta cumplida (100%)</span>`
+                  : `<span style="color:var(--muted)">Sin objetivo</span>`;
+        return `<div class="ven-cat-box">
+          <div class="ven-cat-head">
+            <span class="ven-cat-name">${c.name}</span>
+            <span class="ven-cat-pct" style="color:${pctCol}">${p}% av.</span>
+          </div>
+          <div class="ven-cat-nums">${money(c.r)} <span style="color:var(--muted);font-weight:500">/ ${money(c.o)}</span></div>
+          <div class="progress-track" style="height:5px;margin:5px 0 3px 0"><div class="progress-fill" style="width:${Math.min(100, p)}%;background:${barCol}"></div></div>
+          <div class="ven-cat-falta">${statusLine}</div>
+        </div>`;
+      })
+      .join('')}</div>`;
+  }
+  function buildCategoryRowsForShare(item: any): string[][] {
+    const cats = [
+      ['Refacciones', item.rRef || 0, item.oRef || 0],
+      ['Mantenimiento', item.rMan || 0, item.oMan || 0],
+      ['Desgaste', item.rDes || 0, item.oDes || 0],
+      ['Lubricante', item.rLub || 0, item.oLub || 0],
+    ] as [string, number, number][];
+    return cats.map(([name, r, o]) => {
+      const p = pctInt(r, o);
+      const falta = Math.max(0, o - r);
+      return [name, money(r), money(o), `${p}%`, falta > 0 ? money(falta) : '$0.00'];
+    });
+  }
+
+  function renderVentasResultsHtml() {
+    const repDate = getVentasReportDate();
+    const pLbl = State.meta.venPeriodLabel || repDate;
+    const groups = computeVentasGroups();
+    (window as any)._venGroupsCache = groups;
+    const totObj = groups.reduce((s, g) => s + g.oTot, 0);
+    const totFac = groups.reduce((s, g) => s + g.rTot, 0);
+    const pct = pctInt(totFac, totObj);
+    const faltaTot = Math.max(0, totObj - totFac);
+
+    const allWa = [
+      `*Reporte de Avance de Ventas · Fecha: ${repDate}*`,
+      `Refacciones MD · Clientes mostrados: ${groups.length}`,
+      `Facturado: *${money(totFac)}* / Obj: ${money(totObj)} (*${pct}%*)`,
+      '',
+      ...groups.slice(0, 35).map((g, i) => `${i + 1}. *${g.clientCode} - ${g.clientName}*: ${money(g.rTot)} / ${money(g.oTot)} (*${pctInt(g.rTot, g.oTot)}%*)`),
+    ].join('\n');
+    (window as any)._venAllWa = allWa;
+    (window as any)._venAllDoc = {
+      title: 'Reporte de Avance de Ventas',
+      subtitle: `Resumen Consolidado (${groups.length} clientes)`,
+      badge: `${pct}% AVANCE`,
+      reportDate: repDate,
+      filenameBase: `Reporte_Avance_Ventas_${repDate.replace(/\//g, '-')}`,
+      text: allWa,
+      meta: [
+        {label: 'Fecha del Reporte', value: repDate},
+        {label: 'Origen / Corte', value: pLbl},
+        {label: 'Clientes Filtrados', value: `${groups.length} clientes`},
+      ],
+      kpis: [
+        {label: 'Facturado', value: money(totFac), tone: 'primary'},
+        {label: 'Objetivo', value: money(totObj), tone: 'cyan'},
+        {label: 'Avance Global', value: `${pct}%`, tone: pct >= 80 ? 'green' : 'amber'},
+        {label: 'Falta p/ Meta', value: money(faltaTot), tone: faltaTot > 0 ? 'amber' : 'green'},
+      ],
+      columns: [
+        {header: 'Código', align: 'left', widthWeight: 14, mono: true},
+        {header: 'Cliente', align: 'left', widthWeight: 38},
+        {header: 'Suc.', align: 'center', widthWeight: 8},
+        {header: 'Objetivo', align: 'right', widthWeight: 15},
+        {header: 'Facturado', align: 'right', widthWeight: 15},
+        {header: 'Avance', align: 'right', widthWeight: 10},
+      ],
+      rows: groups.map((g) => [
+        g.clientCode,
+        g.clientName,
+        String(g.branches.length),
+        money(g.oTot),
+        money(g.rTot),
+        `${pctInt(g.rTot, g.oTot)}%`,
+      ]),
+      totalRow: {label: `Total Facturado (Objetivo: ${money(totObj)})`, value: money(totFac)},
+    } satisfies ShareDocPayload;
+
+    return `
+      <div class="kpi-row">
+        <div class="kpi-box"><div class="kpi-val">${money(totFac)}</div><div class="kpi-lbl">Facturado (${groups.length})</div></div>
+        <div class="kpi-box" style="border-top-color:var(--cyan)"><div class="kpi-val">${money(totObj)}</div><div class="kpi-lbl">Objetivo</div></div>
+        <div class="kpi-box" style="border-top-color:var(--green)"><div class="kpi-val" style="color:var(--green-text)">${pct}%</div><div class="kpi-lbl">Avance</div></div>
+      </div>
+      ${
+        groups
+          .map((g, gi) => {
+            const gp = pctInt(g.rTot, g.oTot);
+            const falta = Math.max(0, g.oTot - g.rTot);
+            const faltaPct = g.oTot > 0 ? Math.max(0, 100 - gp) : 0;
+            const exp = State.venExpanded.has(g.clientCode);
+            const col = gp >= 80 ? 'var(--green)' : gp >= 40 ? 'var(--cyan)' : 'var(--amber)';
+            const catWa = [
+              `• Refacciones: *${money(g.rRef)}* / ${money(g.oRef)} (*${pctInt(g.rRef, g.oRef)}%*)`,
+              `• Mantenimiento: *${money(g.rMan)}* / ${money(g.oMan)} (*${pctInt(g.rMan, g.oMan)}%*)`,
+              `• Desgaste: *${money(g.rDes)}* / ${money(g.oDes)} (*${pctInt(g.rDes, g.oDes)}%*)`,
+              `• Lubricante: *${money(g.rLub)}* / ${money(g.oLub)} (*${pctInt(g.rLub, g.oLub)}%*)`,
+            ].join('\n');
+            const brWa =
+              g.branches.length > 1
+                ? '\n\n*Sucursales:*\n' + g.branches.map((b: any) => `• ${b.branch}: ${money(b.rTot)} / ${money(b.oTot)} (*${pctInt(b.rTot, b.oTot)}%*)`).join('\n')
+                : '';
+            const wa = `*Reporte de Avance de Ventas · Fecha: ${repDate}*\nRefacciones MD (${pLbl})\nCliente: *${g.clientCode} - ${g.clientName}*\nFacturado: *${money(g.rTot)}* / Obj: ${money(g.oTot)} (*${gp}%*)\nFalta: ${money(falta)} (${faltaPct}%)\n\n${catWa}${brWa}`;
+            (window as any)['_venWa_' + gi] = wa;
+            (window as any)['_venDoc_' + gi] = {
+              title: 'Reporte de Avance de Ventas',
+              subtitle: `${g.clientCode} · ${g.clientName}`,
+              badge: `${gp}% AVANCE`,
+              reportDate: repDate,
+              filenameBase: `Avance_Ventas_${g.clientCode}_${repDate.replace(/\//g, '-')}`,
+              text: wa,
+              meta: [
+                {label: 'Cliente', value: `${g.clientCode} - ${g.clientName}`},
+                {label: 'Fecha del Reporte', value: repDate},
+                {
+                  label: 'Avance Categorías',
+                  value: `Ref: ${pctInt(g.rRef, g.oRef)}% · Mant: ${pctInt(g.rMan, g.oMan)}% · Desg: ${pctInt(g.rDes, g.oDes)}% · Lub: ${pctInt(g.rLub, g.oLub)}%`,
+                },
+              ],
+              kpis: [
+                {label: 'Facturado', value: money(g.rTot), tone: 'primary'},
+                {label: 'Objetivo', value: money(g.oTot), tone: 'cyan'},
+                {label: 'Avance', value: `${gp}%`, tone: gp >= 80 ? 'green' : 'amber'},
+                {label: 'Falta p/ Meta', value: money(falta), tone: falta > 0 ? 'amber' : 'green'},
+              ],
+              columns:
+                g.branches.length > 1
+                  ? [
+                      {header: 'Sucursal', align: 'left', widthWeight: 26},
+                      {header: 'Ref.', align: 'right', widthWeight: 14},
+                      {header: 'Mant.', align: 'right', widthWeight: 13},
+                      {header: 'Desg.', align: 'right', widthWeight: 13},
+                      {header: 'Lub.', align: 'right', widthWeight: 13},
+                      {header: 'Facturado', align: 'right', widthWeight: 13},
+                      {header: 'Av.', align: 'right', widthWeight: 8},
+                    ]
+                  : [
+                      {header: 'Categoría', align: 'left', widthWeight: 28},
+                      {header: 'Facturado', align: 'right', widthWeight: 20},
+                      {header: 'Objetivo', align: 'right', widthWeight: 20},
+                      {header: 'Avance', align: 'right', widthWeight: 12},
+                      {header: 'Falta', align: 'right', widthWeight: 20},
+                    ],
+              rows:
+                g.branches.length > 1
+                  ? g.branches.map((b: any) => [
+                      b.branch,
+                      `${money(b.rRef)} (${pctInt(b.rRef, b.oRef)}%)`,
+                      `${money(b.rMan)} (${pctInt(b.rMan, b.oMan)}%)`,
+                      `${money(b.rDes)} (${pctInt(b.rDes, b.oDes)}%)`,
+                      `${money(b.rLub)} (${pctInt(b.rLub, b.oLub)}%)`,
+                      money(b.rTot),
+                      `${pctInt(b.rTot, b.oTot)}%`,
+                    ])
+                  : buildCategoryRowsForShare(g),
+              totalRow: {label: `Total Facturado (Objetivo: ${money(g.oTot)})`, value: money(g.rTot)},
+            } satisfies ShareDocPayload;
+
+            g.branches.forEach((b: any, bi: number) => {
+              const bp = pctInt(b.rTot, b.oTot);
+              const bFalta = Math.max(0, b.oTot - b.rTot);
+              const bFaltaPct = b.oTot > 0 ? Math.max(0, 100 - bp) : 0;
+              const bWa = [
+                `*Reporte de Avance de Ventas · Fecha: ${repDate}*`,
+                `Cliente: *${g.clientCode} - ${g.clientName}*`,
+                `Sucursal: *${b.branch}*`,
+                `Facturado: *${money(b.rTot)}* / Obj: ${money(b.oTot)} (*${bp}%*)`,
+                `Falta: ${money(bFalta)} (${bFaltaPct}%)`,
+                '',
+                `• Refacciones: *${money(b.rRef)}* / ${money(b.oRef)} (*${pctInt(b.rRef, b.oRef)}%*)`,
+                `• Mantenimiento: *${money(b.rMan)}* / ${money(b.oMan)} (*${pctInt(b.rMan, b.oMan)}%*)`,
+                `• Desgaste: *${money(b.rDes)}* / ${money(b.oDes)} (*${pctInt(b.rDes, b.oDes)}%*)`,
+                `• Lubricante: *${money(b.rLub)}* / ${money(b.oLub)} (*${pctInt(b.rLub, b.oLub)}%*)`,
+              ].join('\n');
+              (window as any)[`_venBrWa_${gi}_${bi}`] = bWa;
+              (window as any)[`_venBrDoc_${gi}_${bi}`] = {
+                title: 'Reporte de Avance de Ventas',
+                subtitle: `${g.clientCode} · ${b.branch}`,
+                badge: `${bp}% AVANCE`,
+                reportDate: repDate,
+                filenameBase: `Avance_${g.clientCode}_${b.branch}_${repDate.replace(/\//g, '-')}`,
+                text: bWa,
+                meta: [
+                  {label: 'Cliente', value: `${g.clientCode} - ${g.clientName}`},
+                  {label: 'Sucursal', value: b.branch},
+                  {label: 'Fecha del Reporte', value: repDate},
+                ],
+                kpis: [
+                  {label: 'Facturado', value: money(b.rTot), tone: 'primary'},
+                  {label: 'Objetivo', value: money(b.oTot), tone: 'cyan'},
+                  {label: 'Avance', value: `${bp}%`, tone: bp >= 80 ? 'green' : 'amber'},
+                  {label: 'Falta p/ Meta', value: money(bFalta), tone: bFalta > 0 ? 'amber' : 'green'},
+                ],
+                columns: [
+                  {header: 'Categoría', align: 'left', widthWeight: 28},
+                  {header: 'Facturado', align: 'right', widthWeight: 20},
+                  {header: 'Objetivo', align: 'right', widthWeight: 20},
+                  {header: 'Avance', align: 'right', widthWeight: 12},
+                  {header: 'Falta', align: 'right', widthWeight: 20},
+                ],
+                rows: buildCategoryRowsForShare(b),
+                totalRow: {label: `Total Sucursal (Objetivo: ${money(b.oTot)})`, value: money(b.rTot)},
+              } satisfies ShareDocPayload;
+            });
+
+            return `<div class="card ${gp >= 80 ? 'green' : gp >= 40 ? 'cyan' : 'amber'}">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+            <div><span class="mono" style="font-weight:800;color:var(--primary)">${esc(g.clientCode)}</span> <span class="badge b-neutral">${g.branches.length} suc.</span><div style="font-weight:700">${esc(g.clientName)}</div></div>
+            <div style="text-align:right"><div class="head-font" style="font-weight:800;font-size:20px;color:var(--primary);line-height:1">${gp}%</div><div style="font-size:11.5px;font-weight:700;color:${falta > 0 ? 'var(--red-text)' : 'var(--green-text)'}">${falta > 0 ? `Falta ${faltaPct}%` : 'Meta cumplida'}</div></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-top:6px"><span>Fact: <b>${money(g.rTot)}</b></span><span>Obj: <b>${money(g.oTot)}</b></span></div>
+          <div class="progress-track" style="margin:6px 0 4px 0"><div class="progress-fill" style="width:${Math.min(100, gp)}%;background:${col}"></div></div>
+          <div style="font-size:12px;font-weight:700;color:${falta > 0 ? 'var(--red-text)' : 'var(--green-text)'};margin-bottom:9px">${
+            falta > 0 ? `Falta para objetivo: ${money(falta)} (${faltaPct}%)` : `Objetivo cumplido${g.oTot > 0 && g.rTot > g.oTot ? ` (+${money(g.rTot - g.oTot)})` : ''}`
+          }</div>
+          ${renderCategoryGridHtml(g)}
+          ${
+            g.branches.length > 1
+              ? `<div class="grid-3">
+                  <button class="btn btn-sec btn-sm" onclick="toggleVenExp('${esc(g.clientCode)}')">${exp ? 'Ocultar' : 'Ver'} Suc. (${g.branches.length})</button>
+                  <button class="btn btn-pri btn-sm" onclick="exportClientVentasXlsx(${gi})">⬇️ Excel</button>
+                  <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(window['_venWa_${gi}'],'Ventas · ${esc(g.clientCode)}',window['_venDoc_${gi}'])">📤 Compartir</button>
+                </div>`
+              : `<div class="grid-2">
+                  <button class="btn btn-pri btn-sm" onclick="exportClientVentasXlsx(${gi})">⬇️ Excel</button>
+                  <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(window['_venWa_${gi}'],'Ventas · ${esc(g.clientCode)}',window['_venDoc_${gi}'])">📤 Compartir</button>
+                </div>`
+          }
+          ${
+            exp && g.branches.length > 1
+              ? `<div class="ven-branch-section">
+                  <div class="ven-branch-title">DESGLOSE POR SUCURSAL (${g.branches.length})</div>
+                  ${g.branches
+                    .map((b: any, bi: number) => {
+                      const bp = pctInt(b.rTot, b.oTot);
+                      const bFalta = Math.max(0, b.oTot - b.rTot);
+                      const bFaltaPct = b.oTot > 0 ? Math.max(0, 100 - bp) : 0;
+                      const bCol = bp >= 80 ? 'var(--green)' : bp >= 40 ? 'var(--cyan)' : 'var(--amber)';
+                      return `<div class="ven-branch-card">
+                        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+                          <div style="font-weight:800;font-size:13.5px">${esc(b.branch)}</div>
+                          <div style="text-align:right;flex-shrink:0">
+                            <div class="head-font" style="font-weight:800;font-size:16px;color:var(--primary);line-height:1">${bp}%</div>
+                            <div style="font-size:11px;font-weight:700;color:${bFalta > 0 ? 'var(--red-text)' : 'var(--green-text)'}">${bFalta > 0 ? `Falta ${bFaltaPct}% (${money(bFalta)})` : 'Cumplido'}</div>
+                          </div>
+                        </div>
+                        <div style="font-size:12px;color:var(--muted);margin:4px 0"><b>${money(b.rTot)}</b> / ${money(b.oTot)}</div>
+                        <div class="progress-track" style="height:6px;margin-bottom:8px"><div class="progress-fill" style="width:${Math.min(100, bp)}%;background:${bCol}"></div></div>
+                        ${renderCategoryGridHtml(b)}
+                        <div class="grid-2">
+                          <button class="btn btn-sec btn-sm" onclick="exportBranchVentasXlsx(${gi},${bi})">⬇️ Excel Suc.</button>
+                          <button class="btn btn-green btn-sm" onclick="shareBranchReport(${gi},${bi})">📤 Compartir Suc.</button>
+                        </div>
+                      </div>`;
+                    })
+                    .join('')}
+                </div>`
+              : ''
+          }
+        </div>`;
+          })
+          .join('') || `<div class="empty-box">Sin clientes que coincidan con este filtro.</div>`
+      }`;
+  }
+  function updateVentasResultsOnly() {
+    const el = document.getElementById('venResultsArea');
+    if (el) el.innerHTML = renderVentasResultsHtml();
+    else renderTabContent();
+  }
+  function shareVentasSummary() {
+    if (!(window as any)._venAllDoc) renderVentasResultsHtml();
+    shareViaSystemMenu((window as any)._venAllWa || '', 'Reporte de Avance de Ventas', (window as any)._venAllDoc);
+  }
+  function shareBranchReport(gi: number, bi: number) {
+    const doc = (window as any)[`_venBrDoc_${gi}_${bi}`];
+    const wa = (window as any)[`_venBrWa_${gi}_${bi}`] || '';
+    if (!doc) return toast('Sucursal no encontrada');
+    shareViaSystemMenu(wa, doc.subtitle || 'Reporte de Avance de Ventas', doc);
+  }
+  function shareDesgloseSummary() {
+    if (!(window as any)._dgDoc) return toast('Sin datos de desglose');
+    shareViaSystemMenu((window as any)._dgWa || '', 'Reporte de Avance de Ventas · Desglose BGP / BGO', (window as any)._dgDoc);
+  }
+
   function renderVentas() {
-    const pLbl = State.meta.venPeriodLabel || 'Muestra / Base';
+    const repDate = getVentasReportDate();
     const top = `
-      <div class="legend-banner"><div><b>Avance Diario:</b> <span style="color:var(--muted)">${esc(State.meta.venMeta || '')}</span></div><span class="badge b-info">${esc(pLbl)}</span></div>
+      <div class="legend-banner"><div><b>Reporte de Avance de Ventas:</b> <span style="color:var(--muted)">${esc(State.meta.venMeta || '')}</span></div><span class="badge b-info">Fecha: ${esc(repDate)}</span></div>
       <div class="seg-tabs">
         <button class="seg-tab ${State.venSub === 'MAIN' ? 'active' : ''}" onclick="State.venSub='MAIN';renderTabContent()">Avance y Reportes</button>
         <button class="seg-tab ${State.venSub === 'DESGLOSE' ? 'active' : ''}" onclick="State.venSub='DESGLOSE';renderTabContent()">Desglose BGP / BGO</button>
       </div>`;
 
     if (State.venSub === 'MAIN') {
-      const groups = computeVentasGroups();
-      const totObj = groups.reduce((s, g) => s + g.oTot, 0);
-      const totFac = groups.reduce((s, g) => s + g.rTot, 0);
-      const pct = pctInt(totFac, totObj);
       const amtOpts = [
         ['ALL', 'Todos'],
         ['ZERO', 'Sin compra ($0)'],
@@ -1585,15 +2399,15 @@ export function initMdSuite() {
         top +
         `
         <div class="card">
-          <input class="inp" placeholder="Buscar cliente o sucursal..." style="margin-bottom:8px" value="${esc(State.venQ)}" oninput="State.venQ=this.value;renderTabContent()" />
+          <input id="venSearchInput" class="inp" placeholder="Buscar cliente o sucursal..." style="margin-bottom:8px" value="${esc(State.venQ)}" oninput="State.venQ=this.value;updateVentasResultsOnly()" />
           <div class="grid-2" style="margin-bottom:8px">
             <select class="sel" onchange="State.venAmt=this.value;renderTabContent()">${amtOpts.map(([k, l]) => `<option value="${k}" ${State.venAmt === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
             <button class="btn btn-pri btn-sm" onclick="exportVentasXlsx()">⬇️ Exportar Excel</button>
           </div>
           ${
             State.venAmt === 'CUSTOM'
-              ? `<div class="grid-2">
-            <select class="sel" onchange="State.venOp=this.value;renderTabContent()">
+              ? `<div class="grid-2" style="margin-bottom:8px">
+            <select class="sel" onchange="State.venOp=this.value;updateVentasResultsOnly()">
               ${[
                 ['LT', 'Menor (<)'],
                 ['LTE', 'Menor/igual (≤)'],
@@ -1603,52 +2417,13 @@ export function initMdSuite() {
                 .map(([k, l]) => `<option value="${k}" ${State.venOp === k ? 'selected' : ''}>${l}</option>`)
                 .join('')}
             </select>
-            <input class="inp" type="number" placeholder="Monto $" value="${esc(State.venCustomVal)}" oninput="State.venCustomVal=this.value;renderTabContent()" />
+            <input id="venCustomValInput" class="inp" type="number" placeholder="Monto $" value="${esc(State.venCustomVal)}" oninput="State.venCustomVal=this.value;updateVentasResultsOnly()" />
           </div>`
               : ''
           }
+          <button class="btn btn-green btn-sm" style="width:100%" onclick="shareVentasSummary()">📤 Compartir Reporte General</button>
         </div>
-        <div class="kpi-row">
-          <div class="kpi-box"><div class="kpi-val">${money(totFac)}</div><div class="kpi-lbl">Facturado (${groups.length})</div></div>
-          <div class="kpi-box" style="border-top-color:var(--cyan)"><div class="kpi-val">${money(totObj)}</div><div class="kpi-lbl">Objetivo</div></div>
-          <div class="kpi-box" style="border-top-color:var(--green)"><div class="kpi-val" style="color:var(--green-text)">${pct}%</div><div class="kpi-lbl">Avance</div></div>
-        </div>
-        ${
-          groups
-            .map((g, gi) => {
-              const gp = pctInt(g.rTot, g.oTot);
-              const falta = Math.max(0, g.oTot - g.rTot);
-              const exp = State.venExpanded.has(g.clientCode);
-              const col = gp >= 80 ? 'var(--green)' : gp >= 40 ? 'var(--cyan)' : 'var(--amber)';
-              const wa = `*Avance de Ventas · Refacciones MD (${pLbl})*\nCliente: *${g.clientCode} - ${g.clientName}*\nFacturado: *${money(g.rTot)}* / Obj: ${money(g.oTot)} (*${gp}%*)\nRef: ${money(g.rRef)} | Mant: ${money(g.rMan)} | Desg: ${money(g.rDes)} | Lub: ${money(g.rLub)}`;
-              (window as any)['_venWa_' + gi] = wa;
-              return `<div class="card ${gp >= 80 ? 'green' : gp >= 40 ? 'cyan' : 'amber'}">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
-              <div><span class="mono" style="font-weight:800;color:var(--primary)">${esc(g.clientCode)}</span> <span class="badge b-neutral">${g.branches.length} suc.</span><div style="font-weight:700">${esc(g.clientName)}</div></div>
-              <div style="text-align:right"><div class="head-font" style="font-weight:800;font-size:19px;color:var(--primary)">${gp}%</div><div style="font-size:11.5px;color:var(--muted)">Falta: ${money(falta)}</div></div>
-            </div>
-            <div class="progress-track" style="margin:6px 0"><div class="progress-fill" style="width:${Math.min(100, gp)}%;background:${col}"></div></div>
-            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:8px"><span>Facturado: <b>${money(g.rTot)}</b></span><span>Objetivo: <b>${money(g.oTot)}</b></span></div>
-            <div class="grid-2">
-              <button class="btn btn-sec btn-sm" onclick="toggleVenExp('${esc(g.clientCode)}')">${exp ? 'Ocultar' : 'Ver'} Sucursales</button>
-              <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(window['_venWa_${gi}'],'Ventas · ${esc(g.clientCode)}')">📤 Compartir</button>
-            </div>
-            ${
-              exp && g.branches.length
-                ? `<div style="margin-top:8px">${g.branches
-                    .map(
-                      (b: any) => `<div class="subcard">
-              <div style="display:flex;justify-content:space-between"><b>${esc(b.branch)}</b><b>${money(b.rTot)} / ${money(b.oTot)} (${pctInt(b.rTot, b.oTot)}%)</b></div>
-              <div style="font-size:11.5px;color:var(--muted)">Ref: ${money(b.rRef)} · Mant: ${money(b.rMan)} · Desg: ${money(b.rDes)} · Lub: ${money(b.rLub)}</div>
-            </div>`,
-                    )
-                    .join('')}</div>`
-                : ''
-            }
-          </div>`;
-            })
-            .join('') || `<div class="empty-box">Sin clientes que coincidan con este filtro.</div>`
-        }`
+        <div id="venResultsArea">${renderVentasResultsHtml()}</div>`
       );
     }
 
@@ -1659,6 +2434,41 @@ export function initMdSuite() {
     const sum3 = dg.reduce((s, g) => s + g.bgp3w, 0);
     const sumA = dg.reduce((s, g) => s + g.advance, 0);
     const sumB = dg.reduce((s, g) => s + g.bgo, 0);
+    const dgWa = [
+      `*Reporte de Avance de Ventas · Desglose BGP / BGO · Fecha: ${repDate}*`,
+      `Clientes: ${dg.length} · Total: *${money(sumT)}*`,
+      `2W: ${money(sum2)} | 3W+ADV: ${money(sum3 + sumA)} | BGO: ${money(sumB)}`,
+    ].join('\n');
+    (window as any)._dgWa = dgWa;
+    (window as any)._dgDoc = {
+      title: 'Reporte de Avance de Ventas',
+      subtitle: 'Desglose por Línea BGP / BGO',
+      badge: `${dg.length} CLIENTES`,
+      reportDate: repDate,
+      filenameBase: `Desglose_BGP_BGO_${repDate.replace(/\//g, '-')}`,
+      text: dgWa,
+      meta: [
+        {label: 'Fecha del Reporte', value: repDate},
+        {label: 'Filtro Estado', value: State.dgState === 'ALL' ? 'Todos los estados' : State.dgState},
+      ],
+      kpis: [
+        {label: 'BGP 2W', value: money(sum2), tone: 'primary'},
+        {label: '3W + ADV', value: money(sum3 + sumA), tone: 'cyan'},
+        {label: 'BGO', value: money(sumB), tone: 'purple'},
+        {label: 'Total', value: money(sumT), tone: 'green'},
+      ],
+      columns: [
+        {header: 'Código', align: 'left', widthWeight: 14, mono: true},
+        {header: 'Cliente', align: 'left', widthWeight: 32},
+        {header: '2W', align: 'right', widthWeight: 13},
+        {header: '3W', align: 'right', widthWeight: 13},
+        {header: 'ADV', align: 'right', widthWeight: 13},
+        {header: 'BGO', align: 'right', widthWeight: 15},
+      ],
+      rows: dg.map((g) => [g.clientCode, g.clientName, money(g.bgp2w), money(g.bgp3w), money(g.advance), money(g.bgo)]),
+      totalRow: {label: `Total Desglose BGP / BGO (${dg.length} clientes)`, value: money(sumT)},
+    } satisfies ShareDocPayload;
+
     return (
       top +
       `
@@ -1685,7 +2495,10 @@ export function initMdSuite() {
         <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;margin-bottom:8px">
           <input type="checkbox" ${State.dgExpand ? 'checked' : ''} onchange="State.dgExpand=this.checked;renderTabContent()"/> Desglosar por sucursal en cada cliente
         </label>
-        <button class="btn btn-pri btn-sm" style="width:100%" onclick="exportDesgloseXlsx()">⬇️ Exportar Desglose .xlsx</button>
+        <div class="grid-2">
+          <button class="btn btn-pri btn-sm" onclick="exportDesgloseXlsx()">⬇️ Exportar .xlsx</button>
+          <button class="btn btn-green btn-sm" onclick="shareDesgloseSummary()">📤 Compartir Reporte</button>
+        </div>
       </div>
       <div class="kpi-row">
         <div class="kpi-box"><div class="kpi-val">${money(sum2)}</div><div class="kpi-lbl">BGP 2W</div></div>
@@ -1719,6 +2532,10 @@ export function initMdSuite() {
     const all = Array.from(byCli.entries()).map(([code, rows]) => ({
       clientCode: code,
       clientName: cMap.get(code)?.name || rows[0].clientName,
+      oRef: rows.reduce((s, x) => s + (x.oRef || 0), 0),
+      oMan: rows.reduce((s, x) => s + (x.oMan || 0), 0),
+      oDes: rows.reduce((s, x) => s + (x.oDes || 0), 0),
+      oLub: rows.reduce((s, x) => s + (x.oLub || 0), 0),
       oTot: rows.reduce((s, x) => s + x.oTot, 0),
       rTot: rows.reduce((s, x) => s + x.rTot, 0),
       rRef: rows.reduce((s, x) => s + x.rRef, 0),
@@ -1729,7 +2546,7 @@ export function initMdSuite() {
     }));
     if (['ZERO', 'LT_5K', 'LT_10K', 'CUSTOM'].includes(State.venAmt)) {
       State.clients.forEach((c: any) => {
-        if (!byCli.has(c.code)) all.push({clientCode: c.code, clientName: c.name, oTot: 0, rTot: 0, rRef: 0, rMan: 0, rDes: 0, rLub: 0, branches: []});
+        if (!byCli.has(c.code)) all.push({clientCode: c.code, clientName: c.name, oRef: 0, oMan: 0, oDes: 0, oLub: 0, oTot: 0, rTot: 0, rRef: 0, rMan: 0, rDes: 0, rLub: 0, branches: []});
       });
     }
     const q = norm(State.venQ);
@@ -1757,18 +2574,141 @@ export function initMdSuite() {
   function toggleVenExp(code: string) {
     if (State.venExpanded.has(code)) State.venExpanded.delete(code);
     else State.venExpanded.add(code);
-    renderTabContent();
+    updateVentasResultsOnly();
   }
   function exportVentasXlsx() {
     if (typeof XLSX === 'undefined') return toast('SheetJS no disponible');
+    const repDate = getVentasReportDate();
     const g = computeVentasGroups();
     const wb = XLSX.utils.book_new();
     const res = [
-      ['Código', 'Cliente', 'Sucursales', 'Facturado', 'Objetivo', 'Avance %', 'Refacciones', 'Mantenimiento', 'Desgaste', 'Lubricante'],
-      ...g.map((x) => [x.clientCode, x.clientName, x.branches.length, x.rTot, x.oTot, pctInt(x.rTot, x.oTot) + '%', x.rRef, x.rMan, x.rDes, x.rLub]),
+      ['Reporte de Avance de Ventas', `Fecha del reporte: ${repDate}`],
+      [],
+      [
+        'Código', 'Cliente', 'Sucursales', 'Facturado', 'Objetivo', 'Avance %', 'Falta $',
+        'Refacciones Fact.', 'Refacciones Obj.', 'Refacciones %',
+        'Mantenimiento Fact.', 'Mantenimiento Obj.', 'Mantenimiento %',
+        'Desgaste Fact.', 'Desgaste Obj.', 'Desgaste %',
+        'Lubricante Fact.', 'Lubricante Obj.', 'Lubricante %',
+      ],
+      ...g.map((x) => [
+        x.clientCode,
+        x.clientName,
+        x.branches.length,
+        x.rTot,
+        x.oTot,
+        pctInt(x.rTot, x.oTot) + '%',
+        Math.max(0, x.oTot - x.rTot),
+        x.rRef, x.oRef, pctInt(x.rRef, x.oRef) + '%',
+        x.rMan, x.oMan, pctInt(x.rMan, x.oMan) + '%',
+        x.rDes, x.oDes, pctInt(x.rDes, x.oDes) + '%',
+        x.rLub, x.oLub, pctInt(x.rLub, x.oLub) + '%',
+      ]),
     ];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(res), 'Resumen_Clientes');
-    XLSX.writeFile(wb, `Avance_Ventas_RefaccionesMD_${todayISO()}.xlsx`);
+
+    const brRows: any[][] = [
+      ['Reporte de Avance de Ventas · Detalle por Sucursal', `Fecha del reporte: ${repDate}`],
+      [],
+      [
+        'Código', 'Cliente', 'Sucursal', 'Facturado', 'Objetivo', 'Avance %', 'Falta $',
+        'Refacciones Fact.', 'Refacciones Obj.', 'Refacciones %',
+        'Mantenimiento Fact.', 'Mantenimiento Obj.', 'Mantenimiento %',
+        'Desgaste Fact.', 'Desgaste Obj.', 'Desgaste %',
+        'Lubricante Fact.', 'Lubricante Obj.', 'Lubricante %',
+      ],
+    ];
+    g.forEach((x) => {
+      x.branches.forEach((b: any) => {
+        brRows.push([
+          x.clientCode,
+          x.clientName,
+          b.branch,
+          b.rTot,
+          b.oTot,
+          pctInt(b.rTot, b.oTot) + '%',
+          Math.max(0, b.oTot - b.rTot),
+          b.rRef, b.oRef, pctInt(b.rRef, b.oRef) + '%',
+          b.rMan, b.oMan, pctInt(b.rMan, b.oMan) + '%',
+          b.rDes, b.oDes, pctInt(b.rDes, b.oDes) + '%',
+          b.rLub, b.oLub, pctInt(b.rLub, b.oLub) + '%',
+        ]);
+      });
+    });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(brRows), 'Detalle_Sucursales');
+    XLSX.writeFile(wb, `Avance_Ventas_RefaccionesMD_${repDate.replace(/\//g, '-')}.xlsx`);
+  }
+  function exportClientVentasXlsx(gi: number) {
+    if (typeof XLSX === 'undefined') return toast('SheetJS no disponible');
+    const groups = (window as any)._venGroupsCache || computeVentasGroups();
+    const x = groups[gi];
+    if (!x) return toast('Cliente no encontrado');
+    const repDate = getVentasReportDate();
+    const wb = XLSX.utils.book_new();
+    const cats = [
+      ['Refacciones', x.rRef, x.oRef],
+      ['Mantenimiento', x.rMan, x.oMan],
+      ['Desgaste', x.rDes, x.oDes],
+      ['Lubricante', x.rLub, x.oLub],
+    ] as [string, number, number][];
+    const sheet1 = [
+      ['Reporte de Avance de Ventas', `Fecha del reporte: ${repDate}`],
+      ['Cliente', `${x.clientCode} - ${x.clientName}`],
+      [],
+      ['Categoría', 'Facturado', 'Objetivo', 'Avance %', 'Falta $'],
+      ...cats.map(([n, r, o]) => [n, r, o, pctInt(r, o) + '%', Math.max(0, o - r)]),
+      ['TOTAL', x.rTot, x.oTot, pctInt(x.rTot, x.oTot) + '%', Math.max(0, x.oTot - x.rTot)],
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sheet1), 'Resumen_Categorias');
+    if (x.branches.length) {
+      const sheet2 = [
+        ['Reporte de Avance de Ventas · Sucursales', `Fecha del reporte: ${repDate}`],
+        [],
+        [
+          'Sucursal', 'Facturado', 'Objetivo', 'Avance %', 'Falta $',
+          'Refacciones Fact.', 'Refacciones Obj.', 'Refacciones %',
+          'Mantenimiento Fact.', 'Mantenimiento Obj.', 'Mantenimiento %',
+          'Desgaste Fact.', 'Desgaste Obj.', 'Desgaste %',
+          'Lubricante Fact.', 'Lubricante Obj.', 'Lubricante %',
+        ],
+        ...x.branches.map((b: any) => [
+          b.branch, b.rTot, b.oTot, pctInt(b.rTot, b.oTot) + '%', Math.max(0, b.oTot - b.rTot),
+          b.rRef, b.oRef, pctInt(b.rRef, b.oRef) + '%',
+          b.rMan, b.oMan, pctInt(b.rMan, b.oMan) + '%',
+          b.rDes, b.oDes, pctInt(b.rDes, b.oDes) + '%',
+          b.rLub, b.oLub, pctInt(b.rLub, b.oLub) + '%',
+        ]),
+      ];
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sheet2), 'Sucursales');
+    }
+    XLSX.writeFile(wb, `Avance_${x.clientCode}_${repDate.replace(/\//g, '-')}.xlsx`);
+  }
+  function exportBranchVentasXlsx(gi: number, bi: number) {
+    if (typeof XLSX === 'undefined') return toast('SheetJS no disponible');
+    const groups = (window as any)._venGroupsCache || computeVentasGroups();
+    const x = groups[gi];
+    const b = x?.branches?.[bi];
+    if (!x || !b) return toast('Sucursal no encontrada');
+    const repDate = getVentasReportDate();
+    const wb = XLSX.utils.book_new();
+    const cats = [
+      ['Refacciones', b.rRef, b.oRef],
+      ['Mantenimiento', b.rMan, b.oMan],
+      ['Desgaste', b.rDes, b.oDes],
+      ['Lubricante', b.rLub, b.oLub],
+    ] as [string, number, number][];
+    const rows = [
+      ['Reporte de Avance de Ventas', `Fecha del reporte: ${repDate}`],
+      ['Cliente', `${x.clientCode} - ${x.clientName}`],
+      ['Sucursal', b.branch],
+      [],
+      ['Categoría', 'Facturado', 'Objetivo', 'Avance %', 'Falta $'],
+      ...cats.map(([n, r, o]) => [n, r, o, pctInt(r, o) + '%', Math.max(0, o - r)]),
+      ['TOTAL SUCURSAL', b.rTot, b.oTot, pctInt(b.rTot, b.oTot) + '%', Math.max(0, b.oTot - b.rTot)],
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Avance_Sucursal');
+    const safeBr = String(b.branch || 'Sucursal').replace(/[^A-Za-z0-9_\-]+/g, '_').slice(0, 28);
+    XLSX.writeFile(wb, `Avance_${x.clientCode}_${safeBr}_${repDate.replace(/\//g, '-')}.xlsx`);
   }
   function computeDesgloseGroups() {
     const map = new Map<string, any[]>();
@@ -1792,10 +2732,16 @@ export function initMdSuite() {
   }
   function exportDesgloseXlsx() {
     if (typeof XLSX === 'undefined') return toast('SheetJS no disponible');
+    const repDate = getVentasReportDate();
     const wb = XLSX.utils.book_new();
-    const rows = [['Código', 'Cliente', 'Estado', 'BGP 2W', 'BGP 3W', 'ADVANCE', 'BGO', 'Total'], ...computeDesgloseGroups().map((g) => [g.clientCode, g.clientName, g.state, g.bgp2w, g.bgp3w, g.advance, g.bgo, g.total])];
+    const rows = [
+      ['Reporte de Avance de Ventas · Desglose BGP / BGO', `Fecha del reporte: ${repDate}`],
+      [],
+      ['Código', 'Cliente', 'Estado', 'BGP 2W', 'BGP 3W', 'ADVANCE', 'BGO', 'Total'],
+      ...computeDesgloseGroups().map((g) => [g.clientCode, g.clientName, g.state, g.bgp2w, g.bgp3w, g.advance, g.bgo, g.total]),
+    ];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Desglose_BGP_BGO');
-    XLSX.writeFile(wb, `Desglose_BGP_BGO_RefaccionesMD_${todayISO()}.xlsx`);
+    XLSX.writeFile(wb, `Desglose_BGP_BGO_RefaccionesMD_${repDate.replace(/\//g, '-')}.xlsx`);
   }
 
   /* ============================================================================
@@ -1827,7 +2773,78 @@ export function initMdSuite() {
 
     const fFact = disp.reduce((s, m) => s + m.facturado, 0);
     const sha = disp.slice(0, 40).map((m, i) => `${i + 1}. *${m.client.code} - ${m.client.name}* · ${money(m.facturado)}`).join('\n');
-    (window as any)._cliShare = `*Análisis de Cartera · Refacciones MD*\nClientes: ${disp.length} · Total: ${money(fFact)}\n\n` + sha;
+    const cliText = `*Análisis de Cartera · Refacciones MD*\nClientes: ${disp.length} · Total: ${money(fFact)}\n\n` + sha;
+    (window as any)._cliShare = cliText;
+    const cliFilterLabel =
+      State.cliMode === 'TOP'
+        ? 'Clientes Top (> $50,000)'
+        : State.cliMode === 'TYPE'
+          ? `Por Tipo: ${State.cliType === 'ALL' ? 'Todos' : State.cliType}`
+          : State.cliMode === 'GEO'
+            ? `Por Estado: ${State.cliState === 'ALL' ? 'Todos' : State.cliState}`
+            : `Niveles de Compra: ${State.cliLevel}`;
+    const dispTotObj = disp.reduce((s, m) => s + m.objetivo, 0);
+    const cliReportStamp = State.meta.venReportDate ? `Corte Ventas: ${State.meta.venReportDate}` : `Fecha: ${formatDMY(todayISO())}`;
+    (window as any)._cliShareDoc = {
+      title: 'Análisis de Cartera de Clientes',
+      subtitle: cliFilterLabel,
+      badge: `${disp.length} CLIENTES`,
+      reportDate: State.meta.venReportDate || undefined,
+      filenameBase: `Analisis_Cartera_${todayISO()}`,
+      text: cliText,
+      meta: [
+        {label: 'Filtro Aplicado', value: cliFilterLabel},
+        {label: 'Base Total', value: `${State.clients.length} clientes asignados`},
+      ],
+      kpis: [
+        {label: 'Clientes', value: String(disp.length), tone: 'primary'},
+        {label: 'Facturado', value: money(fFact), tone: 'green'},
+        {label: 'Participación', value: `${pctInt(fFact, totalPort)}%`, tone: 'cyan'},
+      ],
+      columns: [
+        {header: '#', align: 'center', widthWeight: 6},
+        {header: 'Código', align: 'left', widthWeight: 13, mono: true},
+        {header: 'Cliente', align: 'left', widthWeight: 32},
+        {header: 'Tipo / Estado', align: 'left', widthWeight: 22},
+        {header: 'Facturado', align: 'right', widthWeight: 17},
+        {header: '% Cart.', align: 'right', widthWeight: 10},
+      ],
+      rows: disp.map((m, i) => [
+        String(i + 1),
+        m.client.code,
+        m.client.name,
+        `${m.client.clientType} · ${m.client.state}`,
+        money(m.facturado),
+        `${pctInt(m.facturado, totalPort)}%`,
+      ]),
+      totalRow: {label: `Total Cartera Filtrada (${disp.length} clientes)`, value: money(fFact)},
+      excelSheets: [
+        {
+          name: 'Analisis_Cartera',
+          rows: [
+            ['Análisis de Cartera de Clientes · Refacciones MD', `Filtro: ${cliFilterLabel}`, cliReportStamp],
+            [],
+            ['#', 'Código', 'Cliente', 'Tipo', 'Estado', 'Municipio', 'Sucursales', 'Facturado', 'Objetivo', 'Falta $', 'Avance %', '% Cartera', 'Origen'],
+            ...disp.map((m, i) => [
+              i + 1,
+              m.client.code,
+              m.client.name,
+              m.client.clientType || '',
+              m.client.state || '',
+              m.client.municipality || '',
+              m.branches || 0,
+              m.facturado,
+              m.objetivo,
+              m.falta,
+              `${m.pct}%`,
+              `${pctInt(m.facturado, totalPort)}%`,
+              m.hasSales ? 'Ventas Cargadas' : 'Prom. Base',
+            ]),
+            ['', 'TOTAL', `${disp.length} clientes`, '', '', '', '', fFact, dispTotObj, Math.max(0, dispTotObj - fFact), `${pctInt(fFact, dispTotObj)}%`, `${pctInt(fFact, totalPort)}%`, ''],
+          ],
+        },
+      ],
+    } satisfies ShareDocPayload;
 
     return `
       <div class="card">
@@ -1866,7 +2883,7 @@ export function initMdSuite() {
           <div class="kpi-box" style="border-top-color:var(--green)"><div class="kpi-val" style="color:var(--green-text)">${money(fFact)}</div><div class="kpi-lbl">Facturado</div></div>
           <div class="kpi-box" style="border-top-color:var(--cyan)"><div class="kpi-val" style="color:var(--primary)">${pctInt(fFact, totalPort)}%</div><div class="kpi-lbl">Participación</div></div>
         </div>
-        <button class="btn btn-green btn-sm" style="width:100%;margin-bottom:10px" onclick="shareViaSystemMenu(window._cliShare,'Análisis de Cartera')">📤 Compartir Análisis</button>
+        <button class="btn btn-green btn-sm" style="width:100%;margin-bottom:10px" onclick="shareViaSystemMenu(window._cliShare,'Análisis de Cartera',window._cliShareDoc)">📤 Compartir Análisis</button>
         ${disp
           .map(
             (m, i) => `<div class="card ${m.facturado > 50000 ? 'green' : m.facturado >= 5000 ? 'cyan' : 'amber'}">
@@ -2045,6 +3062,7 @@ export function initMdSuite() {
     State.meta.venMeta = 'Sin datos de ventas';
     State.meta.venHub = 'Depurado (0 sucursales)';
     State.meta.venPeriodLabel = 'Sin carga';
+    State.meta.venReportDate = '';
     [LS_KEYS.INVENTORY, LS_KEYS.RECEIVABLES, LS_KEYS.SHIPMENTS, LS_KEYS.SALES, LS_KEYS.DESGLOSE].forEach((k) => saveKey(k, []));
     saveKey(LS_KEYS.META, State.meta);
     closeModal();
@@ -2224,18 +3242,22 @@ export function initMdSuite() {
             extraCols: {},
           });
         }
+        const reportDate = extractVentasReportDate(wb, depName, hIdx, file.name);
         State.sales = rows;
         State.desglose = buildDesgloseFallback(rows, State.clients);
-        State.meta.venMeta = `${file.name} · ${rows.length} suc. · Act. ${stamp}`;
-        State.meta.venHub = `Cargado · ${file.name} (${rows.length} sucursales)`;
-        State.meta.venPeriodLabel = file.name.replace(/\.[^.]+$/, '').slice(0, 26);
+        State.meta.venReportDate = reportDate;
+        State.meta.venMeta = `${file.name} · ${rows.length} suc. · Reporte ${reportDate}`;
+        State.meta.venHub = `Cargado · ${file.name} (${rows.length} suc. · ${reportDate})`;
+        State.meta.venPeriodLabel = `Reporte: ${reportDate}`;
         saveKey(LS_KEYS.SALES, rows);
         saveKey(LS_KEYS.DESGLOSE, State.desglose);
         saveKey(LS_KEYS.META, State.meta);
-        toast(`Avance actualizado: ${rows.length} sucursales`);
+        toast(`Avance actualizado (${reportDate}): ${rows.length} sucursales`);
       }
+      playUploadSuccessSound();
       renderTabContent();
     } catch (e: any) {
+      playUploadErrorSound();
       toast('Error al leer archivo: ' + (e?.message || 'formato incompatible'));
     }
   }
@@ -2263,6 +3285,33 @@ export function initMdSuite() {
           <button class="seg-tab ${State.themeMode === 'DARK' ? 'active' : ''}" onclick="setThemeMode('DARK');openAppInfoModal()">Oscuro</button>
         </div>
       </div>
+
+      ${(() => {
+        const sp = getSoundPrefs();
+        const mkSwitch = (key: keyof SoundPrefs, title: string, desc: string, active: boolean, disabled = false) => `
+          <div class="switch-row ${disabled ? 'disabled' : ''}">
+            <div class="switch-meta">
+              <div class="switch-title">${title}</div>
+              <div class="switch-desc">${desc}</div>
+            </div>
+            <button type="button" role="switch" aria-checked="${active}" class="md-switch ${active ? 'on' : ''}" onclick="toggleSoundPref('${key}')">
+              <span class="md-switch-thumb"></span>
+            </button>
+          </div>`;
+        return `<div class="subcard">
+          <div class="sec-head">
+            <b class="head-font">SONIDOS DE LA APLICACIÓN</b>
+            <span class="badge ${sp.enabled ? 'b-ok' : 'b-neutral'}">${sp.enabled ? 'Activos' : 'Silenciados'}</span>
+          </div>
+          ${mkSwitch('enabled', 'Sonidos generales', 'Interruptor principal de audio en la suite', sp.enabled)}
+          <div class="divider"></div>
+          ${mkSwitch('buttonClicks', 'Clic en botones', 'Toque táctil suave al presionar botones', sp.buttonClicks, !sp.enabled)}
+          <div class="divider"></div>
+          ${mkSwitch('tabSwitch', 'Cambio de módulos', 'Tono sutil al navegar entre pestañas', sp.tabSwitch, !sp.enabled)}
+          <div class="divider"></div>
+          ${mkSwitch('uploadConfirm', 'Confirmación al cargar archivo', 'Acorde de aviso al subir un Excel en Cargas', sp.uploadConfirm, !sp.enabled)}
+        </div>`;
+      })()}
 
       <button class="btn btn-danger" style="width:100%;margin-bottom:10px" onclick="logoutSession()">🚪 Cerrar Sesión (Pedir Usuario y PIN)</button>
 
@@ -2305,13 +3354,27 @@ export function initMdSuite() {
     }
     const msg = `*Llave de Activación · Refacciones MD*\nUsuario: *${u}*\nNombre: ${n}\nCorreo: ${e}\nLlave de Activación: *${key}*`;
     (window as any)._genMsg = msg;
+    (window as any)._genDoc = {
+      title: 'Llave de Activación Autorizada',
+      subtitle: 'Credencial de Acceso · MD SUITE MCL V5.0',
+      badge: u,
+      filenameBase: `Llave_Activacion_${u}`,
+      text: msg,
+      meta: [
+        {label: 'Usuario Asignado', value: u},
+        {label: 'Llave de Activación', value: key},
+        {label: 'Nombre Completo', value: n},
+        {label: 'Correo Electrónico', value: e},
+      ],
+      note: 'Ingresa estos datos exactamente como aparecen aquí en la pantalla de Activación Inicial junto con tu PIN de 4 a 8 dígitos.',
+    } satisfies ShareDocPayload;
     const box = document.getElementById('genResultBox');
     if (box) {
       box.classList.remove('hidden');
       box.innerHTML = `<div style="font-size:12px;color:var(--muted)">Llave generada para ${esc(u)}:</div>
         <div class="mono" style="font-size:20px;font-weight:800;color:var(--primary);margin:4px 0 8px 0">${esc(key)}</div>
         <div class="grid-2"><button class="btn btn-sec btn-sm" onclick="copyText(window._genMsg,'Llave copiada')">📋 Copiar</button>
-        <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(window._genMsg,'Llave · ${esc(u)}')">📤 Compartir</button></div>`;
+        <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(window._genMsg,'Llave · ${esc(u)}',window._genDoc)">📤 Compartir</button></div>`;
     }
   }
 
@@ -2323,6 +3386,17 @@ export function initMdSuite() {
   }
   function closeModal() {
     document.getElementById('modalRoot')?.classList.add('hidden');
+    if (activeShareState?.pdfUrl) {
+      try {
+        URL.revokeObjectURL(activeShareState.pdfUrl);
+      } catch (_) {}
+    }
+    if (activeShareState?.excelUrl) {
+      try {
+        URL.revokeObjectURL(activeShareState.excelUrl);
+      } catch (_) {}
+    }
+    activeShareState = null;
   }
   function downloadBlob(content: string, mime: string, filename: string) {
     const a = document.createElement('a');
@@ -2336,6 +3410,8 @@ export function initMdSuite() {
     State,
     toggleThemeQuick,
     setThemeMode,
+    toggleSoundQuick,
+    toggleSoundPref,
     submitLogin,
     startDemoSession,
     switchLoginView,
@@ -2362,8 +3438,16 @@ export function initMdSuite() {
     copyHtmlTable,
     exportMailTableXlsx,
     applyEnvFilter,
+    updateExSingleResultsOnly,
+    updateExPubResultsOnly,
+    updateVentasResultsOnly,
+    shareVentasSummary,
+    shareBranchReport,
+    shareDesgloseSummary,
     toggleVenExp,
     exportVentasXlsx,
+    exportClientVentasXlsx,
+    exportBranchVentasXlsx,
     exportDesgloseXlsx,
     appendQuickClient,
     saveBulkClients,
@@ -2379,6 +3463,12 @@ export function initMdSuite() {
     closeModal,
     copyText,
     shareViaSystemMenu,
+    shareActivePdf,
+    shareActivePng,
+    shareActiveExcel,
+    shareActiveText,
+    copyActiveShareText,
+    buildPublicOrderDoc,
     toast,
     formatDMY,
   });
@@ -2386,5 +3476,6 @@ export function initMdSuite() {
   // ---------- Arranque ----------
   loadLocalData();
   applyTheme();
+  attachButtonClickSoundListener();
   renderAuthOrApp();
 }
