@@ -40,6 +40,15 @@ export function initMdSuite() {
   const ADMIN_CONTACT_EMAIL = 'alberto.macalb@gmail.com';
   const DEMO_DURATION_MS = 2 * 60 * 60 * 1000;
 
+  const DRIVE_SYNC_URL = 'https://script.google.com/macros/s/AKfycbxqKIJv0mdC0AOSP_Abxt4gS11h8sEYzuxD2ZWGrxfBi8AIt66pOstsCwH7HMiHYk8_/exec';
+  const DRIVE_SYNC_TOKEN = 'MD2027D';
+  const DRIVE_FILE_MAP: Array<{apiKey: 'existencia' | 'cxc' | 'guias' | 'avance'; target: 'ex' | 'cob' | 'env' | 'ven'; label: string}> = [
+    {apiKey: 'existencia', target: 'ex', label: 'Existencias'},
+    {apiKey: 'cxc', target: 'cob', label: 'Cobranza'},
+    {apiKey: 'guias', target: 'env', label: 'Envíos'},
+    {apiKey: 'avance', target: 'ven', label: 'Avance'},
+  ];
+
   const LS_KEYS = {
     AUTH: 'md5_auth_profile',
     MDUS_SEQ: 'md5_mdus_seq',
@@ -51,7 +60,9 @@ export function initMdSuite() {
     SALES: 'md5_sales',
     DESGLOSE: 'md5_sales_desglose',
     META: 'md5_metadata',
+    DRIVE_MODS: 'md5_drive_mod_dates',
   };
+  let isDriveSyncing = false;
 
   // ---------- Datos Iniciales Precargados (63 Clientes + Muestras) ----------
   const DEFAULT_CLIENTS = (
@@ -2925,20 +2936,34 @@ export function initMdSuite() {
             <h3 class="sec-title">Centro de Carga de Reportes</h3>
             <button class="btn btn-danger btn-sm" onclick="openPurgePinModal()">🔒 Depurar</button>
           </div>
-          <p style="font-size:12px;color:var(--muted);margin:0 0 10px 0">Procesamiento 100% local en tu navegador con SheetJS.</p>
-          ${[
-            ['1. Catálogo de Existencias (.xlsx)', 'ex', State.meta.exHub],
-            ['2. Reporte Por Cobrar (.xlsx)', 'cob', State.meta.cobHub],
-            ['3. Reporte de Envíos (.xlsx)', 'env', State.meta.envHub],
-            ['4. Avance Diario (.xlsx)', 'ven', State.meta.venHub],
-          ]
-            .map(
-              ([title, key, st]) => `<div class="subcard" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-            <div style="min-width:0"><div style="font-weight:700;font-size:13.5px">${title}</div><div style="font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis">${esc(st || 'Sin carga')}</div></div>
+          <p style="font-size:12px;color:var(--muted);margin:0 0 10px 0">Procesamiento 100% local en tu navegador con SheetJS o sincronización desde Drive.</p>
+          <div class="subcard" style="border-color:var(--cyan);margin-bottom:10px">
+            <div style="font-weight:800;font-size:13px;margin-bottom:2px">☁️ Sincronización Automática · Google Drive</div>
+            <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">
+              ${State.meta.driveLastSync ? `Última sinc.: ${esc(State.meta.driveLastSync)}` : 'Al abrir la app con internet actualiza solo los reportes modificados.'}
+            </div>
+            <button class="btn btn-pri btn-sm" style="width:100%" onclick="syncFromDrive(false)" ${isDriveSyncing ? 'disabled' : ''}>
+              ${isDriveSyncing ? '⏳ Sincronizando desde Drive...' : '☁️ Sincronizar desde Drive'}
+            </button>
+          </div>
+          ${(() => {
+            const driveMods = getDriveModDates();
+            return [
+              ['1. Catálogo de Existencias (.xlsx)', 'ex', State.meta.exHub],
+              ['2. Reporte Por Cobrar (.xlsx)', 'cob', State.meta.cobHub],
+              ['3. Reporte de Envíos (.xlsx)', 'env', State.meta.envHub],
+              ['4. Avance Diario (.xlsx)', 'ven', State.meta.venHub],
+            ]
+              .map(([title, key, st]) => {
+                const dMod = driveMods[key];
+                const dLine = dMod ? `<div style="font-size:11px;color:var(--primary);font-weight:600;margin-top:2px">Drive mod.: ${esc(formatDriveStamp(dMod))}</div>` : '';
+                return `<div class="subcard" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <div style="min-width:0"><div style="font-weight:700;font-size:13.5px">${title}</div><div style="font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis">${esc(st || 'Sin carga')}</div>${dLine}</div>
             <label class="btn btn-pri btn-sm" style="flex-shrink:0;cursor:pointer">📂 Subir<input type="file" accept=".xlsx,.xls,.csv" class="hidden" onchange="handleExcelUpload('${key}',this.files[0]);this.value=''"/></label>
-          </div>`,
-            )
-            .join('')}
+          </div>`;
+              })
+              .join('');
+          })()}
         </div>
 
         <div class="card purple">
@@ -3063,7 +3088,9 @@ export function initMdSuite() {
     State.meta.venHub = 'Depurado (0 sucursales)';
     State.meta.venPeriodLabel = 'Sin carga';
     State.meta.venReportDate = '';
+    State.meta.driveLastSync = '';
     [LS_KEYS.INVENTORY, LS_KEYS.RECEIVABLES, LS_KEYS.SHIPMENTS, LS_KEYS.SALES, LS_KEYS.DESGLOSE].forEach((k) => saveKey(k, []));
+    localStorage.removeItem(LS_KEYS.DRIVE_MODS);
     saveKey(LS_KEYS.META, State.meta);
     closeModal();
     renderTabContent();
@@ -3071,9 +3098,12 @@ export function initMdSuite() {
   }
 
   // ---------- Procesamiento de Excel / CSV con SheetJS ----------
-  async function handleExcelUpload(target: string, file: File | undefined) {
-    if (!file) return;
-    if (typeof XLSX === 'undefined') return toast('No se pudo cargar SheetJS (verifica conexión al abrir la PWA)');
+  async function handleExcelUpload(target: string, file: File | undefined, opts?: {quiet?: boolean}): Promise<boolean> {
+    if (!file) return false;
+    if (typeof XLSX === 'undefined') {
+      if (!opts?.quiet) toast('No se pudo cargar SheetJS (verifica conexión al abrir la PWA)');
+      return false;
+    }
     try {
       const buf = await file.arrayBuffer();
       const wb = XLSX.read(buf, {type: 'array'});
@@ -3098,7 +3128,7 @@ export function initMdSuite() {
         State.meta.exHub = `Cargado · ${file.name} (${rows.length} cód.)`;
         saveKey(LS_KEYS.INVENTORY, rows);
         saveKey(LS_KEYS.META, State.meta);
-        toast(`Existencias actualizadas: ${rows.length} artículos`);
+        if (!opts?.quiet) toast(`Existencias actualizadas: ${rows.length} artículos`);
       } else if (target === 'cob') {
         const sName = wb.SheetNames.find((n: string) => norm(n).includes('partidas')) || wb.SheetNames.find((n: string) => norm(n).includes('documentos')) || wb.SheetNames[0];
         const objs = XLSX.utils.sheet_to_json(wb.Sheets[sName], {defval: ''});
@@ -3126,11 +3156,12 @@ export function initMdSuite() {
           });
         }
         State.receivables = rows;
+        State.cobRes = null;
         State.meta.cobMeta = `${file.name} · ${rows.length} docs · Act. ${stamp}`;
         State.meta.cobHub = `Cargado · ${file.name} (${rows.length} docs)`;
         saveKey(LS_KEYS.RECEIVABLES, rows);
         saveKey(LS_KEYS.META, State.meta);
-        toast(`Cobranza actualizada: ${rows.length} documentos`);
+        if (!opts?.quiet) toast(`Cobranza actualizada: ${rows.length} documentos`);
       } else if (target === 'env') {
         const rows: any[] = [];
         const extraCols = parseExtraList(State.meta.extraEnv);
@@ -3208,7 +3239,7 @@ export function initMdSuite() {
         State.meta.envHub = `Cargado · ${file.name} (${rows.length} guías)`;
         saveKey(LS_KEYS.SHIPMENTS, rows);
         saveKey(LS_KEYS.META, State.meta);
-        toast(`Cargadas ${rows.length} guías de envío`);
+        if (!opts?.quiet) toast(`Cargadas ${rows.length} guías de envío`);
       } else if (target === 'ven') {
         const depName = wb.SheetNames.find((n: string) => norm(n).includes('dep')) || wb.SheetNames[0];
         const matrix = XLSX.utils.sheet_to_json(wb.Sheets[depName], {header: 1, defval: ''});
@@ -3252,13 +3283,144 @@ export function initMdSuite() {
         saveKey(LS_KEYS.SALES, rows);
         saveKey(LS_KEYS.DESGLOSE, State.desglose);
         saveKey(LS_KEYS.META, State.meta);
-        toast(`Avance actualizado (${reportDate}): ${rows.length} sucursales`);
+        if (!opts?.quiet) toast(`Avance actualizado (${reportDate}): ${rows.length} sucursales`);
       }
-      playUploadSuccessSound();
-      renderTabContent();
+      if (!opts?.quiet) {
+        playUploadSuccessSound();
+        renderTabContent();
+      }
+      return true;
     } catch (e: any) {
-      playUploadErrorSound();
-      toast('Error al leer archivo: ' + (e?.message || 'formato incompatible'));
+      if (!opts?.quiet) {
+        playUploadErrorSound();
+        toast('Error al leer archivo: ' + (e?.message || 'formato incompatible'));
+      }
+      return false;
+    }
+  }
+
+  // ---------- Sincronización Automática con Google Drive (Apps Script) ----------
+  function getDriveModDates(): Record<string, string> {
+    try {
+      const raw = localStorage.getItem(LS_KEYS.DRIVE_MODS);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  }
+  function saveDriveModDates(map: Record<string, string>) {
+    saveKey(LS_KEYS.DRIVE_MODS, map);
+  }
+  function formatDriveStamp(raw: string): string {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    const d = new Date(s);
+    return Number.isNaN(d.getTime()) ? s : d.toLocaleString('es-MX');
+  }
+  function base64ToFile(base64: string, filename: string): File {
+    const cleanB64 = String(base64 || '')
+      .replace(/^data:[^;]+;base64,/, '')
+      .replace(/\s+/g, '');
+    const binStr = atob(cleanB64);
+    const bytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) {
+      bytes[i] = binStr.charCodeAt(i);
+    }
+    const safeName = (filename || 'reporte.xlsx').trim();
+    const lower = safeName.toLowerCase();
+    const mime = lower.endsWith('.csv')
+      ? 'text/csv'
+      : lower.endsWith('.xls')
+        ? 'application/vnd.ms-excel'
+        : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    return new File([bytes], safeName, {type: mime});
+  }
+  async function syncFromDrive(silent = false) {
+    if (isDriveSyncing) {
+      if (!silent) toast('Sincronización con Drive en curso...');
+      return;
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      if (!silent) toast('Sin conexión a internet. Se mantienen los datos locales.');
+      return;
+    }
+    isDriveSyncing = true;
+    if (!silent && isSessionValid() && State.tab === 'cargas') {
+      renderTabContent();
+    }
+    try {
+      const res = await fetch(`${DRIVE_SYNC_URL}?token=${encodeURIComponent(DRIVE_SYNC_TOKEN)}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data || typeof data !== 'object' || !data.archivos) {
+        throw new Error(data?.error || data?.message || 'Respuesta inválida de Drive');
+      }
+
+      const savedMods = getDriveModDates();
+      let updatedCount = 0;
+      let skippedCount = 0;
+      let failedCount = 0;
+
+      for (const item of DRIVE_FILE_MAP) {
+        const entry = data.archivos[item.apiKey];
+        if (!entry || !entry.base64) continue;
+        const remoteMod = String(entry.fechaModificacion || data.actualizado || '').trim();
+        if (silent && remoteMod && savedMods[item.target] === remoteMod) {
+          skippedCount++;
+          continue;
+        }
+        try {
+          const file = base64ToFile(entry.base64, entry.nombre || `${item.apiKey}.xlsx`);
+          const ok = await handleExcelUpload(item.target, file, {quiet: true});
+          if (ok) {
+            updatedCount++;
+            savedMods[item.target] = remoteMod || String(data.actualizado || new Date().toISOString());
+          } else {
+            failedCount++;
+          }
+        } catch {
+          failedCount++;
+        }
+      }
+
+      saveDriveModDates(savedMods);
+      State.meta.driveLastSync = nowStamp();
+      if (data.actualizado) State.meta.driveApiUpdated = String(data.actualizado);
+      saveKey(LS_KEYS.META, State.meta);
+
+      isDriveSyncing = false;
+      if (updatedCount > 0) {
+        if (!silent) playUploadSuccessSound();
+        if (isSessionValid()) {
+          updateTopBar();
+          renderTabContent();
+        }
+        toast(
+          silent
+            ? `Drive actualizado: ${updatedCount} reporte${updatedCount === 1 ? '' : 's'}`
+            : `Sincronización completa: ${updatedCount} archivo${updatedCount === 1 ? '' : 's'} actualizado${updatedCount === 1 ? '' : 's'}`,
+        );
+      } else if (!silent) {
+        if (isSessionValid()) {
+          updateTopBar();
+          renderTabContent();
+        }
+        if (failedCount > 0) {
+          playUploadErrorSound();
+          toast('No se pudieron procesar los archivos descargados de Drive');
+        } else {
+          toast(skippedCount > 0 ? 'Los reportes ya estaban actualizados' : 'No se encontraron archivos disponibles en Drive');
+        }
+      }
+    } catch (e: any) {
+      isDriveSyncing = false;
+      if (!silent) {
+        if (isSessionValid() && State.tab === 'cargas') renderTabContent();
+        playUploadErrorSound();
+        toast('Error al sincronizar desde Drive: ' + (e?.message || 'sin respuesta'));
+      } else {
+        console.warn('Sincronización automática con Drive omitida:', e);
+      }
     }
   }
 
@@ -3456,6 +3618,7 @@ export function initMdSuite() {
     openPurgePinModal,
     verifyPinAndPurge,
     handleExcelUpload,
+    syncFromDrive,
     openAppInfoModal,
     unlockAdminKeyGen,
     generateAdminKeyNow,
@@ -3478,4 +3641,7 @@ export function initMdSuite() {
   applyTheme();
   attachButtonClickSoundListener();
   renderAuthOrApp();
+  if (typeof navigator !== 'undefined' && navigator.onLine) {
+    void syncFromDrive(true);
+  }
 }
