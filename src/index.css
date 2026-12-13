@@ -19,6 +19,11 @@
   --amber:#D97706;
   --amber-text:#92400E;
   --amber-bg:#FEF3C7;
+  --orange:#EA580C;
+  --orange-text:#C2410C;
+  --orange-bg:#FFEDD5;
+  --orange-card:#FFF7ED;
+  --orange-border:rgba(234,88,12,.48);
   --green:#16A34A;
   --green-text:#15803D;
   --green-bg:#DCFCE7;
@@ -47,6 +52,11 @@ html[data-theme="dark"]{
   --red-bg:#3B1215;
   --amber-text:#FBBF24;
   --amber-bg:#382807;
+  --orange:#F97316;
+  --orange-text:#FB923C;
+  --orange-bg:#431407;
+  --orange-card:#271206;
+  --orange-border:rgba(249,115,22,.5);
   --green-text:#4ADE80;
   --green-bg:#113322;
   --purple-text:#A78BFA;
@@ -137,11 +147,13 @@ button,input,select,textarea{font-family:inherit;color:inherit}
 .card.cyan{border-left-color:var(--cyan)}
 .card.green{border-left-color:var(--green)}
 .card.amber{border-left-color:var(--amber)}
+.card.orange{border-left-color:var(--orange);background:var(--orange-card);border-color:var(--orange-border);border-left-width:6px}
 .card.red{border-left-color:var(--red)}
 .card.purple{border-left-color:var(--purple)}
 .subcard{
   background:var(--surface-subtle);border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:8px;
 }
+.subcard.orange{background:var(--orange-card);border-color:var(--orange-border)}
 .legend-banner{
   background:var(--surface);border:1px solid var(--border);border-left:5px solid var(--cyan);
   border-radius:12px;padding:9px 12px;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
@@ -154,6 +166,7 @@ button,input,select,textarea{font-family:inherit;color:inherit}
 }
 .b-ok{background:var(--green-bg);color:var(--green-text)}
 .b-warn{background:var(--amber-bg);color:var(--amber-text)}
+.b-orange{background:var(--orange-bg);color:var(--orange-text);border:1px solid var(--orange-border)}
 .b-err{background:var(--red-bg);color:var(--red-text)}
 .b-info{background:var(--cyan-soft);color:var(--primary)}
 .b-purple{background:var(--purple-bg);color:var(--purple-text)}
@@ -272,7 +285,74 @@ button,input,select,textarea{font-family:inherit;color:inherit}
   background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.25);transition:transform .18s ease;
 }
 .md-switch.on .md-switch-thumb{transform:translateX(20px)}
+
+/* Modo Navideño No Invasivo (activo hasta el 31 de diciembre) */
+.topbar,.hero-navy{position:relative}
+.md-badge{position:relative;overflow:visible}
+.xmas-hat,.xmas-sparkles,.xmas-garland{display:none;pointer-events:none}
+html.md-xmas .xmas-hat{
+  display:block;position:absolute;top:-11px;left:-9px;width:32px;height:26px;
+  transform-origin:35% 82%;transform:rotate(-15deg);
+  filter:drop-shadow(0 2px 3px rgba(0,0,0,.38));z-index:2;
+  animation:xmasHatSway 3.6s ease-in-out infinite;
+}
+html.md-xmas .hero-logo .xmas-hat{top:-13px;left:-10px;width:37px;height:30px}
+.xmas-hat-pom{transform-box:view-box;transform-origin:36px 13px;animation:xmasPomBob 3.6s ease-in-out infinite}
+.xmas-hat-spark{transform-box:fill-box;transform-origin:center;animation:xmasStarGlint 2.6s ease-in-out infinite}
+html.md-xmas .xmas-sparkles{
+  display:block;position:absolute;inset:0;overflow:hidden;border-radius:inherit;opacity:.45;
+  background-image:
+    radial-gradient(circle, rgba(255,255,255,.85) 1px, transparent 1.4px),
+    radial-gradient(circle, rgba(186,230,253,.75) 1px, transparent 1.4px),
+    radial-gradient(circle, rgba(253,224,71,.65) 1px, transparent 1.5px);
+  background-size:74px 44px, 110px 58px, 140px 64px;
+  background-position:12px 8px, 44px 24px, 80px 14px;
+}
+html.md-xmas .main-body{position:relative}
+html.md-xmas .xmas-garland{
+  display:block;position:absolute;top:0;left:0;right:0;height:23px;overflow:hidden;z-index:25;
+}
+.xmas-garland-svg{display:block;width:100%;height:23px}
+.xmas-wire{stroke:rgba(30,41,59,.55)}
+html[data-theme="dark"] .xmas-wire{stroke:rgba(148,163,184,.55)}
+.xmas-socket{fill:#334155}
+html[data-theme="dark"] .xmas-socket{fill:#64748B}
+.xmas-bulb{transform-box:fill-box;transform-origin:center}
+.xmas-bulb-gold .xmas-glass{fill:#FBBF24}
+.xmas-bulb-gold .xmas-halo{fill:rgba(251,191,36,.34)}
+.xmas-bulb-red .xmas-glass{fill:#EF4444}
+.xmas-bulb-red .xmas-halo{fill:rgba(239,68,68,.30)}
+.xmas-bulb-green .xmas-glass{fill:#22C55E}
+.xmas-bulb-green .xmas-halo{fill:rgba(34,197,94,.30)}
+.xmas-bulb-cyan .xmas-glass{fill:#38BDF8}
+.xmas-bulb-cyan .xmas-halo{fill:rgba(56,189,248,.34)}
+
+@keyframes xmasTwinkle{
+  0%,100%{opacity:.28}
+  35%,65%{opacity:1}
+}
+@keyframes xmasHatSway{
+  0%,100%{transform:rotate(-16deg) translateY(0)}
+  50%{transform:rotate(-10deg) translateY(-1px)}
+}
+@keyframes xmasPomBob{
+  0%,100%{transform:rotate(-3deg)}
+  45%{transform:rotate(6deg)}
+}
+@keyframes xmasStarGlint{
+  0%,100%{opacity:.25;transform:scale(.75)}
+  50%{opacity:1;transform:scale(1.15)}
+}
+.xmas-twinkle-1{animation:xmasTwinkle 2.4s ease-in-out infinite 0s}
+.xmas-twinkle-2{animation:xmasTwinkle 2.8s ease-in-out infinite .7s}
+.xmas-twinkle-3{animation:xmasTwinkle 2.6s ease-in-out infinite 1.4s}
+.xmas-twinkle-4{animation:xmasTwinkle 3.1s ease-in-out infinite 2.0s}
+@media(prefers-reduced-motion:reduce){
+  .xmas-twinkle-1,.xmas-twinkle-2,.xmas-twinkle-3,.xmas-twinkle-4{animation:none;opacity:.88}
+  html.md-xmas .xmas-hat,.xmas-hat-pom,.xmas-hat-spark{animation:none}
+}
+
 @media print{
-  .no-print{display:none !important}
+  .no-print,.xmas-garland,.xmas-hat,.xmas-sparkles{display:none !important}
   body{background:#fff}
 }

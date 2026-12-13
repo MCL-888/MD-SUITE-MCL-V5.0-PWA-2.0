@@ -61,6 +61,7 @@ export function initMdSuite() {
     DESGLOSE: 'md5_sales_desglose',
     META: 'md5_metadata',
     DRIVE_MODS: 'md5_drive_mod_dates',
+    XMAS_PREF: 'md5_christmas_enabled',
   };
   let isDriveSyncing = false;
 
@@ -235,6 +236,7 @@ export function initMdSuite() {
     exSingleCli: '',
     exSingleDisc: '',
     exSingleQ: '',
+    exSingleList: [],
     exBatchCli: '',
     exBatchDisc: '',
     exBatchText: '',
@@ -599,6 +601,33 @@ export function initMdSuite() {
     if (State.themeMode === 'LIGHT') return false;
     return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
   }
+  function isChristmasSeason(now = new Date()) {
+    return now.getMonth() === 11 && now.getDate() >= 1 && now.getDate() <= 31;
+  }
+  function getChristmasPref() {
+    try {
+      return localStorage.getItem(LS_KEYS.XMAS_PREF) !== 'false';
+    } catch {
+      return true;
+    }
+  }
+  function applyChristmasMode() {
+    const active = isChristmasSeason() && getChristmasPref();
+    document.documentElement.classList.toggle('md-xmas', active);
+    return active;
+  }
+  function toggleChristmasPref() {
+    const next = !getChristmasPref();
+    try {
+      localStorage.setItem(LS_KEYS.XMAS_PREF, next ? 'true' : 'false');
+    } catch {
+      // Ignore storage quota issues
+    }
+    const active = applyChristmasMode();
+    playButtonClickSound(true);
+    openAppInfoModal();
+    toast(active ? 'Modo navideño activado' : 'Modo navideño desactivado');
+  }
   function applyTheme() {
     const dark = isCurrentlyDark();
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
@@ -606,6 +635,7 @@ export function initMdSuite() {
     const btn = document.getElementById('themeToggleBtn');
     if (btn) btn.textContent = dark ? '☀️' : '🌙';
     updateSoundIcon();
+    applyChristmasMode();
   }
   function setThemeMode(mode: string) {
     State.themeMode = mode;
@@ -1159,9 +1189,15 @@ export function initMdSuite() {
           <label class="field-lbl">Descuento sobre precio de lista (%)</label>
           <input class="inp" type="number" step="0.5" placeholder="0 (sin descuento)" value="${esc(State.exSingleDisc)}" oninput="State.exSingleDisc=this.value;updateExSingleResultsOnly()" style="margin-bottom:8px" />
           <label class="field-lbl">Buscar código o descripción</label>
-          <input class="inp" type="search" placeholder="Ej. 01170111, balero, reten..." value="${esc(State.exSingleQ)}" oninput="State.exSingleQ=this.value;updateExSingleResultsOnly()" />
+          <div class="row-gap">
+            <input id="exSingleSearchInput" class="inp" type="search" placeholder="Ej. 01170111, balero, reten..." value="${esc(State.exSingleQ)}" oninput="State.exSingleQ=this.value;updateExSingleResultsOnly()" />
+            <button type="button" class="btn btn-sec btn-sm" style="flex:0 0 auto;min-height:42px" onclick="clearExSingleSearch()" title="Limpiar búsqueda">✕</button>
+          </div>
         </div>
-        <div id="exSingleResultsArea">${renderExSingleResultsHtml()}</div>
+        <div>
+          <div id="exSingleListArea">${renderExSingleListHtml()}</div>
+          <div id="exSingleResultsArea">${renderExSingleResultsHtml()}</div>
+        </div>
       </div>`
       );
     }
@@ -1181,19 +1217,21 @@ export function initMdSuite() {
             <div class="sec-head"><h3 class="sec-title">Disponibles (${res.avail.length})</h3><span class="badge b-ok">Calculado s/ existencia</span></div>
             ${
               res.avail
-                .map(
-                  (a: any) => `<div class="subcard">
+                .map((a: any) => {
+                  const av = getInventoryAvailability(a.stock);
+                  const badgeCls = av.isLastOne ? 'b-orange' : av.isLimited || a.reqQty > a.stock ? 'b-warn' : 'b-ok';
+                  return `<div class="subcard ${av.subcardClass}">
               <div style="display:flex;justify-content:space-between;gap:8px">
                 <div>
                   <span class="mono" style="font-weight:800;color:var(--primary)">${esc(a.code)}</span>
-                  <span class="badge ${a.reqQty > a.stock ? 'b-warn' : 'b-ok'}">Stock: ${a.stock} (Cot: ${a.billQty})</span>
+                  <span class="badge ${badgeCls}">${av.isLimited ? `DISP. LIMITADA (${a.stock})` : `Stock: ${a.stock}`} (Cot: ${a.billQty})</span>
                   <div style="font-weight:700;font-size:13.5px;margin-top:3px">${esc(a.desc)}</div>
                   <div style="font-size:11.5px;color:var(--muted)">Unit c/IVA: ${money(a.unitPrice)} × ${a.billQty}</div>
                 </div>
                 <div class="head-font" style="font-weight:800;font-size:18px">${money(a.subtotal)}</div>
               </div>
-            </div>`,
-                )
+            </div>`;
+                })
                 .join('') || `<div style="font-size:12.5px;color:var(--muted)">Ningún código disponible.</div>`
             }
             ${res.avail.length ? `<button class="btn btn-sec btn-sm" style="width:100%" onclick="generateBatchPng()">🖼️ Generar Imagen de Cotización</button>` : ''}
@@ -1252,7 +1290,7 @@ export function initMdSuite() {
       <div>
         <div class="card cyan">
           <div class="sec-head"><h3 class="sec-title">Catálogo Público (Sin Precios / Stock)</h3><span class="badge b-info">Link Clientes</span></div>
-          <p style="font-size:12px;color:var(--muted);margin:0 0 8px 0">Exporta un HTML offline para que tus clientes armen su pedido o arma el listado aquí mismo.</p>
+          <p style="font-size:12px;color:var(--muted);margin:0 0 8px 0">Exporta un HTML offline con diseño navideño para que tus clientes armen su pedido y compartan en Imagen HD, PDF, Excel o WhatsApp.</p>
           <button class="btn btn-pri btn-sm" style="width:100%;margin-bottom:10px" onclick="downloadStandalonePublicHtml()">⬇️ Descargar HTML Público Offline</button>
           <input class="inp" type="search" placeholder="Buscar código o descripción..." value="${esc(State.pubQ)}" oninput="State.pubQ=this.value;updateExPubResultsOnly()" />
         </div>
@@ -1264,12 +1302,12 @@ export function initMdSuite() {
           cartItems.length
             ? cartItems
                 .map(
-                  (c: any) => `<div class="subcard" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-          <div><b class="mono">${esc(c.code)}</b> · ${esc(c.desc)}<div style="font-size:11.5px;color:var(--muted)">${c.available ? 'Disponible' : 'No disponible por el momento'}</div></div>
+                  (c: any) => `<div class="subcard ${c.isLastOne ? 'orange' : ''}" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <div><b class="mono">${esc(c.code)}</b> · ${esc(c.desc)}<div style="font-size:11.5px;color:var(--muted)">${c.statusLabel || (c.available ? 'Disponible' : 'No disponible por el momento')}</div></div>
           <div style="display:flex;align-items:center;gap:4px">
-            <button class="btn btn-sec btn-sm" onclick="updPublicCart('${esc(c.code)}',-1)">-</button>
+            <button class="btn btn-sec btn-sm" data-code="${esc(c.code)}" onclick="updPublicCart(this.dataset.code,-1)">-</button>
             <b style="padding:0 6px">${c.qty}</b>
-            <button class="btn btn-sec btn-sm" onclick="updPublicCart('${esc(c.code)}',1)">+</button>
+            <button class="btn btn-sec btn-sm" data-code="${esc(c.code)}" onclick="updPublicCart(this.dataset.code,1)">+</button>
           </div>
         </div>`,
                 )
@@ -1277,15 +1315,81 @@ export function initMdSuite() {
             : `<div style="font-size:12.5px;color:var(--muted);margin-bottom:8px">Aún no has agregado piezas.</div>`
         }
         <div class="grid-2" style="margin-bottom:8px">
-          <input class="inp" placeholder="Tu Nombre" value="${esc(State.pubName)}" oninput="State.pubName=this.value" />
-          <input class="inp" placeholder="Teléfono" value="${esc(State.pubPhone)}" oninput="State.pubPhone=this.value" />
+          <input class="inp" placeholder="Tu Nombre" value="${esc(State.pubName)}" oninput="State.pubName=this.value;refreshPublicOrderPreview()" />
+          <input class="inp" placeholder="Teléfono" value="${esc(State.pubPhone)}" oninput="State.pubPhone=this.value;refreshPublicOrderPreview()" />
         </div>
-        <textarea class="txa" placeholder="Comentarios opcionales..." oninput="State.pubComments=this.value" style="min-height:56px;margin-bottom:8px">${esc(State.pubComments)}</textarea>
-        <textarea class="txa mono" readonly style="min-height:105px;margin-bottom:8px">${esc(orderText)}</textarea>
+        <textarea class="txa" placeholder="Comentarios opcionales..." oninput="State.pubComments=this.value;refreshPublicOrderPreview()" style="min-height:56px;margin-bottom:8px">${esc(State.pubComments)}</textarea>
+        <textarea id="pubOrderPreview" class="txa mono" readonly style="min-height:105px;margin-bottom:8px">${esc(orderText)}</textarea>
         <button class="btn btn-green" style="width:100%" onclick="if(!State.pubCart.size)toast('Agrega al menos una pieza');else shareViaSystemMenu(buildPublicOrderText(),'Solicitud de Refacciones',buildPublicOrderDoc())">📤 Compartir Pedido</button>
       </div>
     </div>`
     );
+  }
+
+  function getInventoryAvailability(rawQty: any) {
+    const qty = Math.trunc(numVal(rawQty));
+    if (qty <= 0) {
+      return {
+        qty,
+        hasStock: false,
+        isLimited: false,
+        isLastOne: false,
+        cardClass: 'red',
+        subcardClass: '',
+        badgeClass: 'b-err',
+        badgeText: `NO DISP. (${qty} pzas)`,
+        shortLabel: 'NO DISP.',
+        shareStatus: 'NO DISPONIBLE POR EL MOMENTO',
+        docBadge: 'NO DISPONIBLE',
+        kpiTone: 'red' as const,
+      };
+    }
+    if (qty === 1) {
+      return {
+        qty,
+        hasStock: true,
+        isLimited: true,
+        isLastOne: true,
+        cardClass: 'orange',
+        subcardClass: 'orange',
+        badgeClass: 'b-orange',
+        badgeText: 'DISP. LIMITADA (1 pza)',
+        shortLabel: 'DISP. LIMITADA (1)',
+        shareStatus: 'DISPONIBILIDAD LIMITADA',
+        docBadge: 'DISP. LIMITADA',
+        kpiTone: 'amber' as const,
+      };
+    }
+    if (qty <= 10) {
+      return {
+        qty,
+        hasStock: true,
+        isLimited: true,
+        isLastOne: false,
+        cardClass: 'amber',
+        subcardClass: '',
+        badgeClass: 'b-warn',
+        badgeText: `DISP. LIMITADA (${qty} pzas)`,
+        shortLabel: 'DISP. LIMITADA',
+        shareStatus: 'DISPONIBILIDAD LIMITADA',
+        docBadge: 'DISP. LIMITADA',
+        kpiTone: 'amber' as const,
+      };
+    }
+    return {
+      qty,
+      hasStock: true,
+      isLimited: false,
+      isLastOne: false,
+      cardClass: 'green',
+      subcardClass: '',
+      badgeClass: 'b-ok',
+      badgeText: `DISPONIBLE (${qty} pzas)`,
+      shortLabel: 'DISPONIBLE',
+      shareStatus: 'DISPONIBLE',
+      docBadge: 'DISPONIBLE',
+      kpiTone: 'green' as const,
+    };
   }
 
   function renderExSingleResultsHtml() {
@@ -1295,16 +1399,17 @@ export function initMdSuite() {
     const qN = norm(State.exSingleQ);
     const matches = qN ? State.inventory.filter((it: any) => norm(it.code + ' ' + it.description).includes(qN)).slice(0, 40) : [];
     if (!qN) {
-      return `<div class="empty-box"><b>Escribe un código o nombre de refacción</b><div style="font-size:12.5px;margin-top:4px">Regla: Disponible solo con más de 1 pieza · Cliente: ${esc(cliLbl || 'Sin cliente')}</div></div>`;
+      return `<div class="empty-box"><b>Escribe un código o nombre de refacción</b><div style="font-size:12.5px;margin-top:4px">1–10 pzas: Disponibilidad limitada (1 resaltada en naranja) · &gt;10: Disponible · Cliente: ${esc(cliLbl || 'Sin cliente')}</div></div>`;
     }
     if (!matches.length) {
       return `<div class="empty-box">Sin coincidencias para "${esc(State.exSingleQ)}"</div>`;
     }
     return matches
       .map((it: any, idx: number) => {
-        const ok = it.available > 1;
+        const av = getInventoryAvailability(it.available);
         const descP = it.listPrice * ((100 - disc) / 100);
         const ivaP = descP * 1.16;
+        const inList = State.exSingleList.some((x: any) => x.code === it.code);
         const msg = [
           '*Consulta de refacción Refacciones MD*',
           ...(cliLbl ? [`Cliente: *${cliLbl}*`] : []),
@@ -1313,24 +1418,24 @@ export function initMdSuite() {
           disc > 0
             ? `Descuento: *${disc}%*\nPrecio c/desc. (s/IVA): *${money(descP)}*\nPrecio c/desc. e IVA (16%): *${money(ivaP)}*`
             : `Precio c/IVA (16%): *${money(ivaP)}*`,
-          `Estatus: *${ok ? 'DISPONIBLE' : 'NO DISPONIBLE POR EL MOMENTO'}*`,
+          `Estatus: *${av.shareStatus}*`,
         ].join('\n');
         (window as any)['_exMsg_' + idx] = msg;
         (window as any)['_exDoc_' + idx] = {
           title: 'Cotización de Refacción',
           subtitle: cliLbl || 'Consulta Individual de Disponibilidad y Precio',
-          badge: ok ? 'DISPONIBLE' : 'NO DISPONIBLE',
+          badge: av.docBadge,
           filenameBase: `Cotizacion_${it.code}`,
           text: msg,
           meta: [
             ...(cliLbl ? [{label: 'Cliente', value: cliLbl}] : []),
             {label: 'Código', value: it.code},
-            {label: 'Estatus', value: ok ? 'DISPONIBLE' : 'NO DISPONIBLE POR EL MOMENTO'},
+            {label: 'Estatus', value: av.shareStatus},
           ],
           kpis: [
             ...(disc > 0 ? [{label: 'Descuento', value: `${disc}%`, tone: 'cyan' as const}] : []),
             {label: 'Precio s/IVA', value: money(descP), tone: 'primary' as const},
-            {label: 'Precio c/IVA (16%)', value: money(ivaP), tone: ok ? ('green' as const) : ('amber' as const)},
+            {label: 'Precio c/IVA (16%)', value: money(ivaP), tone: av.kpiTone},
           ],
           columns: [
             {header: 'Código', align: 'left', widthWeight: 22, mono: true},
@@ -1341,12 +1446,12 @@ export function initMdSuite() {
           rows: [[it.code, it.description, money(descP), money(ivaP)]],
           note: 'Precios calculados con IVA del 16% incluido. Las existencias pueden variar sin previo aviso.',
         } satisfies ShareDocPayload;
-        return `<div class="card ${ok ? 'green' : 'amber'}">
+        return `<div class="card ${av.cardClass}">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
         <div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
             <span class="mono" style="font-weight:800;color:var(--primary)">${esc(it.code)}</span>
-            <span class="badge ${ok ? 'b-ok' : 'b-warn'}">${ok ? `DISPONIBLE (${it.available} pzas)` : `NO DISP. (${it.available} pza)`}</span>
+            <span class="badge ${av.badgeClass}">${av.badgeText}</span>
           </div>
           <div style="font-weight:700;margin:4px 0">${esc(it.description)}</div>
           <div style="font-size:12px;color:var(--muted)">P. Lista: ${money(it.listPrice)} → c/IVA (16%): ${money(ivaP)}</div>
@@ -1357,25 +1462,161 @@ export function initMdSuite() {
         <button class="btn btn-sec btn-sm" onclick="copyText(window['_exMsg_${idx}'],'Texto copiado')">📋 Copiar p/ Cliente</button>
         <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(window['_exMsg_${idx}'],'Consulta · ${esc(it.code)}',window['_exDoc_${idx}'])">📤 Compartir Cliente</button>
       </div>
+      <button class="btn ${inList ? 'btn-sec' : 'btn-pri'} btn-sm" style="width:100%;margin-top:6px" onclick="toggleExSingleListItem('${esc(it.code)}')">
+        ${inList ? '✓ En listado de consulta (Quitar)' : '+ Agregar a listado de consulta'}
+      </button>
     </div>`;
       })
       .join('');
   }
+  function renderExSingleListHtml() {
+    if (!State.exSingleList.length) return '';
+    const disc = Math.min(100, Math.max(0, numVal(State.exSingleDisc)));
+    const cli = State.clients.find((c: any) => c.code === State.exSingleCli);
+    const cliLbl = cli ? `${cli.code} - ${cli.name}` : '';
+    const invMap = new Map(State.inventory.map((it: any) => [String(it.code || '').toUpperCase(), it]));
+
+    const items = State.exSingleList.map((saved: any) => {
+      const live: any = invMap.get(String(saved.code || '').toUpperCase()) || saved;
+      const av = getInventoryAvailability(live.available);
+      const descP = numVal(live.listPrice) * ((100 - disc) / 100);
+      const ivaP = descP * 1.16;
+      return {it: live, av, ok: av.hasStock, descP, ivaP};
+    });
+
+    const availCount = items.filter((x: any) => x.av.hasStock).length;
+    const unavailCount = items.length - availCount;
+
+    const msgLines = [
+      '*Consulta de refacciones · Refacciones MD*',
+      ...(cliLbl ? [`Cliente: *${cliLbl}*`] : []),
+      ...(disc > 0 ? [`Descuento aplicado: *${disc}%*`] : []),
+      `Piezas consultadas: *${items.length}*`,
+      '',
+      ...items.map((x: any, idx: number) => {
+        const priceInfo =
+          disc > 0
+            ? `P. c/desc. (s/IVA): *${money(x.descP)}* · c/IVA (16%): *${money(x.ivaP)}*`
+            : `Precio c/IVA (16%): *${money(x.ivaP)}*`;
+        return `${idx + 1}. *${x.it.code}* — ${x.it.description}\n   ${priceInfo} · *${x.av.shareStatus}*`;
+      }),
+    ];
+    const listMsg = msgLines.join('\n');
+    (window as any)._exListMsg = listMsg;
+    (window as any)._exListDoc = {
+      title: 'Cotización de Refacciones',
+      subtitle: cliLbl || 'Consulta Múltiple de Disponibilidad y Precio Unitario',
+      badge: `${items.length} ${items.length === 1 ? 'código' : 'códigos'}`,
+      filenameBase: cli ? `Consulta_${cli.code}_${items.length}_Codigos` : `Consulta_${items.length}_Codigos`,
+      text: listMsg,
+      meta: [
+        ...(cliLbl ? [{label: 'Cliente', value: cliLbl}] : []),
+        ...(disc > 0 ? [{label: 'Descuento', value: `${disc}%`}] : []),
+        {label: 'Total consultado', value: `${items.length} pieza${items.length === 1 ? '' : 's'}`},
+      ],
+      kpis: [
+        {label: 'Consultados', value: String(items.length), tone: 'primary'},
+        {label: 'Disponibles', value: String(availCount), tone: 'green'},
+        {label: 'No disponibles', value: String(unavailCount), tone: unavailCount > 0 ? 'amber' : 'cyan'},
+      ],
+      columns: [
+        {header: 'Código', align: 'left', widthWeight: 18, mono: true},
+        {header: 'Descripción', align: 'left', widthWeight: 36},
+        {header: 'Estatus', align: 'center', widthWeight: 16},
+        {header: 'P. s/IVA', align: 'right', widthWeight: 15},
+        {header: 'P. c/IVA', align: 'right', widthWeight: 15},
+      ],
+      rows: items.map((x: any) => [
+        x.it.code,
+        x.it.description,
+        x.av.docBadge,
+        money(x.descP),
+        money(x.ivaP),
+      ]),
+      note: 'Precios unitarios expresados en MXN (incluye referencia s/IVA y c/IVA 16%). Las existencias pueden variar sin previo aviso.',
+    } satisfies ShareDocPayload;
+
+    return `<div class="card cyan">
+      <div class="sec-head">
+        <h3 class="sec-title">Listado de Consulta (${items.length})</h3>
+        <button type="button" class="btn btn-sec btn-sm" onclick="clearExSingleList()">Limpiar</button>
+      </div>
+      ${
+        cliLbl || disc > 0
+          ? `<div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">${cliLbl ? `Cliente: <b>${esc(cliLbl)}</b>` : ''}${cliLbl && disc > 0 ? ' · ' : ''}${disc > 0 ? `Desc.: <b>${disc}%</b>` : ''}</div>`
+          : ''
+      }
+      ${items
+        .map(
+          (x: any) => `<div class="subcard ${x.av.subcardClass}" style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+        <div style="min-width:0;flex:1">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <span class="mono" style="font-weight:800;color:var(--primary)">${esc(x.it.code)}</span>
+            <span class="badge ${x.av.badgeClass}">${x.av.shortLabel}</span>
+          </div>
+          <div style="font-weight:700;font-size:13px;margin-top:2px">${esc(x.it.description)}</div>
+          <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Unit s/IVA: ${money(x.descP)} · <b>c/IVA: ${money(x.ivaP)}</b></div>
+        </div>
+        <button type="button" class="btn btn-sec btn-sm" style="flex-shrink:0;min-height:32px;padding:4px 9px" onclick="removeExSingleListItem('${esc(x.it.code)}')" title="Quitar código">✕</button>
+      </div>`,
+        )
+        .join('')}
+      <div class="grid-2" style="margin-top:10px">
+        <button type="button" class="btn btn-sec btn-sm" onclick="copyText(window._exListMsg,'Listado copiado')">📋 Copiar Listado</button>
+        <button type="button" class="btn btn-green btn-sm" onclick="shareViaSystemMenu(window._exListMsg,'Consulta de Refacciones (${items.length})',window._exListDoc)">📤 Compartir Listado</button>
+      </div>
+    </div>`;
+  }
+  function toggleExSingleListItem(code: string) {
+    const clean = String(code || '').trim().toUpperCase();
+    const idx = State.exSingleList.findIndex((x: any) => String(x.code || '').toUpperCase() === clean);
+    if (idx >= 0) {
+      State.exSingleList.splice(idx, 1);
+      toast(`Quitado de consulta: ${clean}`);
+    } else {
+      const it = State.inventory.find((x: any) => String(x.code || '').toUpperCase() === clean);
+      if (!it) return;
+      State.exSingleList.push({...it});
+      toast(`Agregado a consulta: ${clean} (${State.exSingleList.length})`);
+    }
+    updateExSingleResultsOnly();
+  }
+  function removeExSingleListItem(code: string) {
+    const clean = String(code || '').trim().toUpperCase();
+    State.exSingleList = State.exSingleList.filter((x: any) => String(x.code || '').toUpperCase() !== clean);
+    updateExSingleResultsOnly();
+  }
+  function clearExSingleList() {
+    State.exSingleList = [];
+    updateExSingleResultsOnly();
+    toast('Listado de consulta limpiado');
+  }
+  function clearExSingleSearch() {
+    State.exSingleQ = '';
+    const inp = document.getElementById('exSingleSearchInput') as HTMLInputElement | null;
+    if (inp) {
+      inp.value = '';
+      inp.focus();
+    }
+    updateExSingleResultsOnly();
+  }
   function updateExSingleResultsOnly() {
-    const el = document.getElementById('exSingleResultsArea');
-    if (el) el.innerHTML = renderExSingleResultsHtml();
-    else renderTabContent();
+    const listEl = document.getElementById('exSingleListArea');
+    const resEl = document.getElementById('exSingleResultsArea');
+    if (listEl) listEl.innerHTML = renderExSingleListHtml();
+    if (resEl) resEl.innerHTML = renderExSingleResultsHtml();
+    if (!listEl && !resEl) renderTabContent();
   }
   function renderExPubResultsHtml() {
     const pq = norm(State.pubQ);
     const pubMatches = pq ? State.inventory.filter((it: any) => norm(it.code + ' ' + it.description).includes(pq)).slice(0, 30) : [];
     return pubMatches
       .map((it: any) => {
-        const ok = it.available > 1;
-        return `<div class="card ${ok ? 'green' : 'amber'}">
+        const av = getInventoryAvailability(it.available);
+        return `<div class="card ${av.cardClass}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-          <div><span class="mono" style="font-weight:800;color:var(--primary)">${esc(it.code)}</span> <span class="badge ${ok ? 'b-ok' : 'b-warn'}">${ok ? 'DISPONIBLE' : 'NO DISP.'}</span><div style="font-weight:700;margin-top:3px">${esc(it.description)}</div></div>
-          <button class="btn btn-pri btn-sm" onclick="addToPublicCart('${esc(it.code)}')">+ Sumar</button>
+          <div><span class="mono" style="font-weight:800;color:var(--primary)">${esc(it.code)}</span> <span class="badge ${av.badgeClass}">${av.isLimited ? 'DISP. LIMITADA' : av.hasStock ? 'DISPONIBLE' : 'NO DISP.'}</span><div style="font-weight:700;margin-top:3px">${esc(it.description)}</div></div>
+          <button class="btn btn-pri btn-sm" data-code="${esc(it.code)}" onclick="addToPublicCart(this.dataset.code)">+ Sumar</button>
         </div>
       </div>`;
       })
@@ -1425,13 +1666,14 @@ export function initMdSuite() {
       const discountedPrice = listPrice * discFactor;
       const unitPrice = discountedPrice * 1.16;
       const desc = it ? it.description : 'No disponible';
-      if (it && stock > 1) {
+      if (it && stock >= 1) {
+        const av = getInventoryAvailability(stock);
         const billQty = Math.min(reqQty, stock);
         const missingQty = Math.max(0, reqQty - stock);
         const sub = billQty * unitPrice;
         totalCot += sub;
         avail.push({code, desc, reqQty, stock, billQty, missingQty, listPrice, discountedPrice, unitPrice, discPct: disc, subtotal: sub});
-        availWa.push(`${code} - ${desc} - DISPONIBLE - Precio c/IVA: ${money(unitPrice)}`);
+        availWa.push(`${code} - ${desc} - ${av.shareStatus} - Precio c/IVA: ${money(unitPrice)}`);
         if (missingQty > 0) {
           unavail.push({code, desc, reqQty: missingQty, stock, partial: true});
           unavailWa.push(`${code} - ${desc} - NO DISPONIBLE (Faltan ${missingQty})`);
@@ -1446,15 +1688,18 @@ export function initMdSuite() {
     const mySimpleListText = (avail.length ? avail.map((a) => `${a.code} ${a.billQty}`) : Array.from(agg.entries()).map(([k, v]) => `${k} ${v}`)).join('\n');
 
     const clientDocRows: string[][] = [
-      ...avail.map((a, idx) => [
-        String(idx + 1),
-        a.code,
-        a.desc,
-        String(a.billQty),
-        money(a.unitPrice),
-        money(a.subtotal),
-        a.missingQty > 0 ? `DISPONIBLE (Faltan ${a.missingQty})` : 'DISPONIBLE',
-      ]),
+      ...avail.map((a, idx) => {
+        const av = getInventoryAvailability(a.stock);
+        return [
+          String(idx + 1),
+          a.code,
+          a.desc,
+          String(a.billQty),
+          money(a.unitPrice),
+          money(a.subtotal),
+          a.missingQty > 0 ? `${av.docBadge} (Faltan ${a.missingQty})` : av.docBadge,
+        ];
+      }),
       ...unavail
         .filter((u) => !u.partial)
         .map((u, idx) => [
@@ -1522,8 +1767,17 @@ export function initMdSuite() {
   function addToPublicCart(code: string) {
     const it = State.inventory.find((i: any) => i.code === code);
     if (!it) return;
+    const av = getInventoryAvailability(it.available);
     const cur = State.pubCart.get(code);
-    State.pubCart.set(code, {code: it.code, desc: it.description, qty: (cur ? cur.qty : 0) + 1, available: it.available > 1});
+    State.pubCart.set(code, {
+      code: it.code,
+      desc: it.description,
+      qty: (cur ? cur.qty : 0) + 1,
+      available: av.hasStock,
+      isLastOne: av.isLastOne,
+      statusLabel: av.isLimited ? 'Disponibilidad limitada' : av.hasStock ? 'Disponible' : 'No disponible por el momento',
+      docStatus: av.docBadge,
+    });
     toast(`Agregado: ${it.code}`);
     renderTabContent();
   }
@@ -1534,6 +1788,10 @@ export function initMdSuite() {
     else cur.qty += d;
     renderTabContent();
   }
+  function refreshPublicOrderPreview() {
+    const el = document.getElementById('pubOrderPreview') as HTMLTextAreaElement | null;
+    if (el) el.value = buildPublicOrderText();
+  }
   function buildPublicOrderText() {
     const items = Array.from(State.pubCart.values()) as any[];
     return [
@@ -1543,7 +1801,7 @@ export function initMdSuite() {
       ...(State.pubPhone.trim() ? [`Contacto: ${State.pubPhone.trim()}`] : []),
       '',
       ...(items.length
-        ? items.map((x, i) => `${i + 1}. Código: *${x.code}* · ${x.desc} | Cant: *${x.qty}* | ${x.available ? 'Disponible' : 'No disponible por el momento'}`)
+        ? items.map((x, i) => `${i + 1}. Código: *${x.code}* · ${x.desc} | Cant: *${x.qty}* | ${x.statusLabel || (x.available ? 'Disponible' : 'No disponible por el momento')}`)
         : ['(Sin piezas agregadas)']),
       ...(State.pubComments.trim() ? ['', `Comentarios: ${State.pubComments.trim()}`] : []),
       '',
@@ -1575,8 +1833,23 @@ export function initMdSuite() {
         {header: 'Cant.', align: 'center', widthWeight: 10},
         {header: 'Estatus', align: 'center', widthWeight: 20},
       ],
-      rows: items.map((x, i) => [String(i + 1), x.code, x.desc, String(x.qty), x.available ? 'DISPONIBLE' : 'NO DISPONIBLE']),
+      rows: items.map((x, i) => [String(i + 1), x.code, x.desc, String(x.qty), x.docStatus || (x.available ? 'DISPONIBLE' : 'NO DISPONIBLE')]),
       note: State.meta.exActStamp ? `Actualización de inventario: ${State.meta.exActStamp}` : 'Inventario sujeto a confirmación.',
+      excelSheets: [
+        {
+          name: 'Pedido',
+          rows: [
+            ['SOLICITUD DE REFACCIONES · REFACCIONES MD'],
+            ['Fecha y hora', nowStamp()],
+            ['Cliente / Solicitante', State.pubName.trim() || 'No especificado'],
+            ['Teléfono de Contacto', State.pubPhone.trim() || 'No especificado'],
+            ...(State.pubComments.trim() ? [['Comentarios', State.pubComments.trim()]] : []),
+            [],
+            ['#', 'Código', 'Descripción', 'Cant.', 'Estatus'],
+            ...items.map((x, i) => [i + 1, x.code, x.desc, x.qty, x.docStatus || (x.available ? 'DISPONIBLE' : 'NO DISPONIBLE')]),
+          ],
+        },
+      ],
     };
   }
   function openUnavailMailModal() {
@@ -1601,12 +1874,559 @@ export function initMdSuite() {
     shareViaSystemMenu(r.simpleWaText, 'Cotización · Refacciones MD', r.clientDoc);
   }
   function downloadStandalonePublicHtml() {
-    const rows = State.inventory.map((it: any) => [it.code, it.description, it.available > 1 ? 2 : 0]);
+    // Nivel sin exponer precios ni stock exacto: 0 = No disp, 1 = Disp. limitada (exactamente 1 en naranja), 2 = Disp. limitada (2-10), 3 = Disponible (>10)
+    const rows = State.inventory.map((it: any) => {
+      const q = Math.trunc(numVal(it.available));
+      const tier = q <= 0 ? 0 : q === 1 ? 1 : q <= 10 ? 2 : 3;
+      return [String(it.code || ''), String(it.description || ''), tier];
+    });
     const actText = State.meta.exActStamp ? `ACT: ${State.meta.exActStamp}` : 'ACT: No Actualizado';
-    const html = `<!doctype html><html lang="es"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>Disponibilidad · Refacciones MD</title><style>body{font-family:system-ui,sans-serif;background:#eef2f7;margin:0;padding:16px}.card{background:#fff;border-radius:14px;padding:14px;border-left:6px solid #0b5ed7;margin-bottom:12px}input{width:100%;padding:10px;border-radius:10px;border:1px solid #cbd5e1;box-sizing:border-box}</style></head>
-<body><div class="card"><h2>CONSULTA DE DISPONIBILIDAD · REFACCIONES MD</h2><small>${esc(actText)}</small><input id="q" placeholder="Buscar código o refacción..." oninput="f()"/></div><div id="r"></div>
-<script>const EX=${JSON.stringify(rows)};function f(){const q=document.getElementById('q').value.toLowerCase().trim();const o=document.getElementById('r');o.innerHTML='';if(!q)return;EX.filter(x=>(x[0]+' '+x[1]).toLowerCase().includes(q)).slice(0,30).forEach(x=>{const d=document.createElement('div');d.className='card';d.innerHTML='<b>'+x[0]+'</b> - '+(x[2]>1?'<span style="color:green">DISPONIBLE</span>':'<span style="color:#b45309">NO DISPONIBLE</span>')+'<div>'+x[1]+'</div>';o.appendChild(d);});}<\/script></body></html>`;
+    const xmasEnabledNow = isChristmasSeason() && getChristmasPref();
+    const darkNow = isCurrentlyDark();
+    const wirePath =
+      'M0,2 ' +
+      Array.from({length: 9}, (_, i) => `Q${i * 160 + 80},16 ${(i + 1) * 160},2`).join(' ');
+    const bulbsSvg = Array.from({length: 36}, (_, idx) => {
+      const x = 20 + idx * 40;
+      const phase = idx % 4;
+      const y = phase === 0 ? 5 : phase === 1 || phase === 3 ? 11 : 13.5;
+      const palette = ['gold', 'red', 'green', 'cyan'];
+      const color = palette[idx % 4];
+      const anim = `xmas-twinkle-${(idx % 4) + 1}`;
+      return `<g class="xmas-bulb xmas-bulb-${color} ${anim}"><rect x="${x - 1.5}" y="${y - 3.6}" width="3" height="3.2" rx="0.8" class="xmas-socket"/><circle cx="${x}" cy="${y + 1.8}" r="5.5" class="xmas-halo"/><ellipse cx="${x}" cy="${y + 1.6}" rx="2.7" ry="3.4" class="xmas-glass"/></g>`;
+    }).join('');
+
+    const html = `<!doctype html>
+<html lang="es" data-theme="${darkNow ? 'dark' : 'light'}" class="${xmasEnabledNow ? 'md-xmas' : ''}">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"/>
+<title>Catálogo Público · Refacciones MD</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700;800&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<style>
+:root{
+  --bg:#EEF2F7;--surface:#FFFFFF;--surface-subtle:#F6F8FB;--navy:#091E3A;--primary:#0B5ED7;--cyan:#0096C7;--cyan-soft:#E0F2FE;
+  --border:#D8E2EE;--text:#10223B;--muted:#5A6E89;--red:#DC2626;--red-text:#DC2626;--red-bg:#FEE2E2;
+  --amber:#D97706;--amber-text:#92400E;--amber-bg:#FEF3C7;--orange:#EA580C;--orange-text:#C2410C;--orange-bg:#FFEDD5;
+  --orange-card:#FFF7ED;--orange-border:rgba(234,88,12,.48);--green:#16A34A;--green-text:#15803D;--green-bg:#DCFCE7;
+  --purple:#6D28D9;--radius:15px;--font-head:'Barlow Semi Condensed',system-ui,-apple-system,sans-serif;--font-body:'Barlow',system-ui,-apple-system,sans-serif;
+}
+html[data-theme="dark"]{
+  --bg:#060E1C;--surface:#0C1C33;--surface-subtle:#102544;--navy:#09172B;--primary:#3B82F6;--cyan:#38BDF8;--cyan-soft:#0C314D;
+  --border:#1D375A;--text:#EAF2FF;--muted:#97ACC9;--red-text:#F87171;--red-bg:#3B1215;--amber-text:#FBBF24;--amber-bg:#382807;
+  --orange:#F97316;--orange-text:#FB923C;--orange-bg:#431407;--orange-card:#271206;--orange-border:rgba(249,115,22,.5);
+  --green-text:#4ADE80;--green-bg:#113322;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;padding:0;background:var(--bg);color:var(--text);font-family:var(--font-body);-webkit-font-smoothing:antialiased}
+button,input,textarea{font-family:inherit;color:inherit}
+.hidden{display:none !important}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.head-font{font-family:var(--font-head)}
+.app-shell{display:flex;flex-direction:column;min-height:100dvh}
+.topbar{
+  position:relative;background:var(--navy);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 14px 10px 14px;
+  border-bottom:1px solid rgba(255,255,255,.12);display:flex;align-items:center;justify-content:space-between;gap:10px;
+}
+.brand-row{display:flex;align-items:center;gap:10px;min-width:0}
+.md-badge{
+  position:relative;overflow:visible;width:40px;height:40px;border-radius:11px;flex-shrink:0;
+  background:linear-gradient(135deg,#0B5ED7,#00B4D8);display:grid;place-items:center;
+  font-family:var(--font-head);font-weight:800;font-size:19px;color:#fff;box-shadow:0 4px 12px rgba(11,94,215,.35);
+}
+.brand-title{font-family:var(--font-head);font-weight:800;font-size:18px;letter-spacing:.4px;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brand-sub{font-size:11px;color:#93C5FD;font-weight:600;margin-top:2px}
+.topbar-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.icon-btn{
+  width:38px;height:38px;border-radius:50%;display:grid;place-items:center;cursor:pointer;
+  background:transparent;border:1px solid rgba(255,255,255,.22);color:#E2E8F0;font-size:16px;
+}
+.main-body{position:relative;flex:1;padding:14px;max-width:1180px;width:100%;margin:0 auto}
+.split-50{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
+@media(max-width:740px){.split-50{grid-template-columns:1fr;gap:10px}}
+.card{background:var(--surface);border:1px solid var(--border);border-left:6px solid var(--primary);border-radius:var(--radius);padding:14px;margin-bottom:10px}
+.card.cyan{border-left-color:var(--cyan)}.card.green{border-left-color:var(--green)}.card.amber{border-left-color:var(--amber)}.card.red{border-left-color:var(--red)}
+.card.orange{border-left-color:var(--orange);background:var(--orange-card);border-color:var(--orange-border);border-left-width:6px}
+.subcard{background:var(--surface-subtle);border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:8px}
+.subcard.orange{background:var(--orange-card);border-color:var(--orange-border)}
+.sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+.sec-title{font-family:var(--font-head);font-weight:700;font-size:17px;margin:0}
+.badge{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap}
+.b-ok{background:var(--green-bg);color:var(--green-text)}.b-warn{background:var(--amber-bg);color:var(--amber-text)}
+.b-orange{background:var(--orange-bg);color:var(--orange-text);border:1px solid var(--orange-border)}
+.b-err{background:var(--red-bg);color:var(--red-text)}.b-info{background:var(--cyan-soft);color:var(--primary)}
+.inp,.txa{width:100%;background:var(--surface-subtle);border:1.5px solid var(--border);border-radius:12px;padding:10px 12px;font-size:14px;outline:none}
+.inp:focus,.txa:focus{border-color:var(--primary);background:var(--surface)}
+.txa{min-height:76px;resize:vertical}
+.row-gap{display:flex;gap:8px;align-items:center}.row-gap>*{flex:1}
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:8px 14px;border-radius:12px;border:0;font-size:13.5px;font-weight:700;cursor:pointer;text-decoration:none}
+.btn-sm{min-height:36px;padding:5px 10px;font-size:12px;border-radius:10px}
+.btn-pri{background:var(--primary);color:#fff}.btn-green{background:var(--green);color:#fff}.btn-purple{background:var(--purple);color:#fff}
+.btn-sec{background:var(--surface-subtle);color:var(--text);border:1.5px solid var(--border)}
+.empty-box{background:var(--surface);border:1px dashed var(--border);border-radius:var(--radius);padding:24px 16px;text-align:center;color:var(--muted)}
+.modal-backdrop{position:fixed;inset:0;background:rgba(2,8,20,.65);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:14px;z-index:90}
+.modal-card{width:100%;max-width:540px;max-height:88dvh;overflow-y:auto;background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:18px;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:10px 16px;border-radius:999px;font-size:13px;font-weight:700;border:1px solid rgba(56,189,248,.4);box-shadow:0 10px 25px rgba(0,0,0,.3);z-index:120;max-width:90vw;text-align:center}
+/* Modo Navideño No Invasivo */
+.xmas-hat,.xmas-sparkles,.xmas-garland{display:none;pointer-events:none}
+html.md-xmas .xmas-hat{display:block;position:absolute;top:-11px;left:-9px;width:32px;height:26px;transform-origin:35% 82%;transform:rotate(-15deg);filter:drop-shadow(0 2px 3px rgba(0,0,0,.38));z-index:2;animation:xmasHatSway 3.6s ease-in-out infinite}
+.xmas-hat-pom{transform-box:view-box;transform-origin:36px 13px;animation:xmasPomBob 3.6s ease-in-out infinite}
+.xmas-hat-spark{transform-box:fill-box;transform-origin:center;animation:xmasStarGlint 2.6s ease-in-out infinite}
+html.md-xmas .xmas-sparkles{
+  display:block;position:absolute;inset:0;overflow:hidden;opacity:.45;
+  background-image:radial-gradient(circle,rgba(255,255,255,.85) 1px,transparent 1.4px),radial-gradient(circle,rgba(186,230,253,.75) 1px,transparent 1.4px),radial-gradient(circle,rgba(253,224,71,.65) 1px,transparent 1.5px);
+  background-size:74px 44px,110px 58px,140px 64px;background-position:12px 8px,44px 24px,80px 14px;
+}
+html.md-xmas .xmas-garland{display:block;position:absolute;top:0;left:0;right:0;height:23px;overflow:hidden;z-index:25}
+.xmas-garland-svg{display:block;width:100%;height:23px}
+.xmas-wire{stroke:rgba(30,41,59,.55)}html[data-theme="dark"] .xmas-wire{stroke:rgba(148,163,184,.55)}
+.xmas-socket{fill:#334155}html[data-theme="dark"] .xmas-socket{fill:#64748B}
+.xmas-bulb{transform-box:fill-box;transform-origin:center}
+.xmas-bulb-gold .xmas-glass{fill:#FBBF24}.xmas-bulb-gold .xmas-halo{fill:rgba(251,191,36,.34)}
+.xmas-bulb-red .xmas-glass{fill:#EF4444}.xmas-bulb-red .xmas-halo{fill:rgba(239,68,68,.30)}
+.xmas-bulb-green .xmas-glass{fill:#22C55E}.xmas-bulb-green .xmas-halo{fill:rgba(34,197,94,.30)}
+.xmas-bulb-cyan .xmas-glass{fill:#38BDF8}.xmas-bulb-cyan .xmas-halo{fill:rgba(56,189,248,.34)}
+@keyframes xmasTwinkle{0%,100%{opacity:.28}35%,65%{opacity:1}}
+@keyframes xmasHatSway{0%,100%{transform:rotate(-16deg) translateY(0)}50%{transform:rotate(-10deg) translateY(-1px)}}
+@keyframes xmasPomBob{0%,100%{transform:rotate(-3deg)}45%{transform:rotate(6deg)}}
+@keyframes xmasStarGlint{0%,100%{opacity:.25;transform:scale(.75)}50%{opacity:1;transform:scale(1.15)}}
+.xmas-twinkle-1{animation:xmasTwinkle 2.4s ease-in-out infinite 0s}.xmas-twinkle-2{animation:xmasTwinkle 2.8s ease-in-out infinite .7s}
+.xmas-twinkle-3{animation:xmasTwinkle 2.6s ease-in-out infinite 1.4s}.xmas-twinkle-4{animation:xmasTwinkle 3.1s ease-in-out infinite 2.0s}
+@media(prefers-reduced-motion:reduce){.xmas-twinkle-1,.xmas-twinkle-2,.xmas-twinkle-3,.xmas-twinkle-4{animation:none;opacity:.88}html.md-xmas .xmas-hat,.xmas-hat-pom,.xmas-hat-spark{animation:none}}
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <header class="topbar">
+    <div class="xmas-sparkles" aria-hidden="true"></div>
+    <div class="brand-row">
+      <div class="md-badge">MD<svg class="xmas-hat" viewBox="0 0 64 52" aria-hidden="true"><defs><linearGradient id="xhatRed_pub" x1="18%" y1="10%" x2="82%" y2="95%"><stop offset="0%" stop-color="#F87171"/><stop offset="42%" stop-color="#DC2626"/><stop offset="100%" stop-color="#881337"/></linearGradient><linearGradient id="xhatFold_pub" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#B91C1C"/><stop offset="100%" stop-color="#7F1D1D"/></linearGradient><linearGradient id="xhatFur_pub" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="68%" stop-color="#F1F5F9"/><stop offset="100%" stop-color="#CBD5E1"/></linearGradient><radialGradient id="xhatPom_pub" cx="35%" cy="32%" r="68%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="65%" stop-color="#F1F5F9"/><stop offset="100%" stop-color="#CBD5E1"/></radialGradient></defs><ellipse cx="25" cy="43.5" rx="18" ry="3.2" fill="rgba(2,6,23,0.34)"/><path d="M10 34 C12 18, 22 7, 36 8 C41 8.4, 44 12, 41 19 C39 24, 39 29, 40 34 Z" fill="url(#xhatRed_pub)"/><path d="M14.5 31 C16.5 19, 24 11, 34.5 11.2 C27 13.5, 20.5 21, 18.5 31 Z" fill="rgba(255,255,255,0.22)"/><g class="xmas-hat-pom"><path d="M34 10 C42 9, 50 13, 53 22 C49 23.5, 45 22, 41 18 C39 15.5, 36 12.5, 34 10 Z" fill="url(#xhatFold_pub)"/><path d="M35.5 11.5 C42 11.2, 47.5 14.5, 50.5 20.5" fill="none" stroke="rgba(255,255,255,0.2)" stroke-width="1.4" stroke-linecap="round"/><circle cx="53.5" cy="23.5" r="5.6" fill="url(#xhatPom_pub)" stroke="rgba(148,163,184,0.35)" stroke-width="0.7"/><circle cx="51.7" cy="21.6" r="1.7" fill="#FFFFFF" opacity="0.85"/><path class="xmas-hat-spark" d="M57.5 11 L58.3 13.2 L60.5 14 L58.3 14.8 L57.5 17 L56.7 14.8 L54.5 14 L56.7 13.2 Z" fill="#FDE047"/></g><path d="M6.5 37.5 C5 33.5, 8.5 30.5, 13.5 31.5 C16.5 29.2, 22 29.2, 25.5 31 C29.5 29.2, 35 29.5, 38 31.5 C42.5 31, 45.2 34.5, 43.5 38.2 C42.5 41.2, 38.5 42.6, 33.5 42.2 C29 43.2, 22.5 43.2, 17.5 42.2 C11.5 42.8, 7.5 41, 6.5 37.5 Z" fill="url(#xhatFur_pub)" stroke="rgba(148,163,184,0.38)" stroke-width="0.8"/><path d="M10.5 34.2 C16 32.5, 32 32.5, 39.5 34.2" fill="none" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" opacity="0.85"/></svg></div>
+      <div style="min-width:0">
+        <div class="brand-title">REFACCIONES MD · Catálogo de Clientes</div>
+        <div class="brand-sub">${esc(actText)} · Consulta y Armado de Pedido</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button type="button" id="xmasBtn" class="icon-btn" onclick="toggleXmas()" title="Luces navideñas">🎄</button>
+      <button type="button" id="themeBtn" class="icon-btn" onclick="toggleTheme()" title="Tema claro/oscuro">${darkNow ? '☀️' : '🌙'}</button>
+    </div>
+  </header>
+  <main class="main-body">
+    <div class="xmas-garland" aria-hidden="true"><svg class="xmas-garland-svg" viewBox="0 0 1440 24" preserveAspectRatio="xMidYMin slice"><path d="${wirePath}" class="xmas-wire" fill="none" stroke-width="1.25"/>${bulbsSvg}</svg></div>
+    <div class="split-50" style="margin-top:4px">
+      <div>
+        <div class="card cyan">
+          <div class="sec-head"><h2 class="sec-title">Catálogo Público (Sin Precios / Stock)</h2><span class="badge b-info">${rows.length} artículos</span></div>
+          <p style="font-size:12px;color:var(--muted);margin:0 0 8px 0">Busca tus códigos, súmalos a tu listado y comparte tu pedido en Imagen HD, PDF, Excel o WhatsApp.</p>
+          <div class="row-gap">
+            <input id="q" class="inp" type="search" placeholder="Buscar código o descripción..." oninput="renderSearch()" />
+            <button type="button" class="btn btn-sec btn-sm" style="flex:0 0 auto;min-height:42px" onclick="document.getElementById('q').value='';renderSearch()" title="Limpiar">✕</button>
+          </div>
+        </div>
+        <div id="resultsArea"><div class="empty-box"><b>Escribe un código o nombre de refacción</b><div style="font-size:12px;margin-top:4px">1–10 pzas: Disponibilidad limitada (1 resaltada en naranja) · &gt;10: Disponible</div></div></div>
+      </div>
+      <div class="card green">
+        <div class="sec-head"><h2 class="sec-title">Listado de Piezas (<span id="cartCount">0</span>)</h2><button type="button" class="btn btn-sec btn-sm" onclick="clearCart()">Limpiar</button></div>
+        <div id="cartItemsArea"><div style="font-size:12.5px;color:var(--muted);margin-bottom:8px">Aún no has agregado piezas.</div></div>
+        <div class="grid-2" style="margin-bottom:8px">
+          <input id="cliName" class="inp" placeholder="Tu Nombre" oninput="refreshOrderPreview()" />
+          <input id="cliPhone" class="inp" placeholder="Teléfono" oninput="refreshOrderPreview()" />
+        </div>
+        <textarea id="cliComments" class="txa" placeholder="Comentarios opcionales..." oninput="refreshOrderPreview()" style="min-height:56px;margin-bottom:8px"></textarea>
+        <textarea id="orderPreview" class="txa mono" readonly style="min-height:105px;margin-bottom:8px"></textarea>
+        <button type="button" class="btn btn-green" style="width:100%" onclick="openShareModal()">📤 Compartir Pedido</button>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="modalRoot" class="modal-backdrop hidden" onclick="if(event.target===this)closeShareModal()"><div id="modalBody" class="modal-card"></div></div>
+<div id="toastEl" class="toast hidden"></div>
+<script>
+const EX=${JSON.stringify(rows).replace(/</g, '\\u003c')};
+const ACT_TEXT=${JSON.stringify(actText).replace(/</g, '\\u003c')};
+const CART=new Map();
+let SHARE_STATE=null;
+function norm(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').trim();}
+function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]||c;});}
+function toast(msg){const el=document.getElementById('toastEl');el.textContent=msg;el.classList.remove('hidden');clearTimeout(window._tId);window._tId=setTimeout(function(){el.classList.add('hidden');},2800);}
+function isXmasSeason(){const d=new Date();return d.getMonth()===11&&d.getDate()>=1&&d.getDate()<=31;}
+(function initThemeAndXmas(){
+  if(!isXmasSeason()){document.documentElement.classList.remove('md-xmas');var xb=document.getElementById('xmasBtn');if(xb)xb.classList.add('hidden');}
+})();
+function toggleTheme(){
+  const cur=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';
+  document.documentElement.setAttribute('data-theme',cur);
+  document.getElementById('themeBtn').textContent=cur==='dark'?'☀️':'🌙';
+}
+function toggleXmas(){
+  if(!isXmasSeason())return;
+  const on=document.documentElement.classList.toggle('md-xmas');
+  toast(on?'Modo navideño activado':'Modo navideño desactivado');
+}
+function tierInfo(t){
+  if(t===0)return{card:'red',sub:'',badge:'b-err',label:'NO DISP.',status:'No disponible por el momento',doc:'NO DISPONIBLE'};
+  if(t===1)return{card:'orange',sub:'orange',badge:'b-orange',label:'DISP. LIMITADA',status:'Disponibilidad limitada',doc:'DISP. LIMITADA'};
+  if(t===2)return{card:'amber',sub:'',badge:'b-warn',label:'DISP. LIMITADA',status:'Disponibilidad limitada',doc:'DISP. LIMITADA'};
+  return{card:'green',sub:'',badge:'b-ok',label:'DISPONIBLE',status:'Disponible',doc:'DISPONIBLE'};
+}
+function renderSearch(){
+  const q=norm(document.getElementById('q').value);
+  const out=document.getElementById('resultsArea');
+  if(!q){out.innerHTML='<div class="empty-box"><b>Escribe un código o nombre de refacción</b><div style="font-size:12px;margin-top:4px">1–10 pzas: Disponibilidad limitada (1 resaltada en naranja) · &gt;10: Disponible</div></div>';return;}
+  const hits=EX.filter(function(x){return norm(x[0]+' '+x[1]).indexOf(q)>=0;}).slice(0,30);
+  if(!hits.length){out.innerHTML='<div class="empty-box">Sin coincidencias para "'+esc(document.getElementById('q').value)+'"</div>';return;}
+  out.innerHTML=hits.map(function(x){
+    const ti=tierInfo(x[2]);
+    return '<div class="card '+ti.card+'"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><span class="mono" style="font-weight:800;color:var(--primary)">'+esc(x[0])+'</span> <span class="badge '+ti.badge+'">'+ti.label+'</span><div style="font-weight:700;margin-top:3px">'+esc(x[1])+'</div></div><button type="button" class="btn btn-pri btn-sm" data-code="'+esc(x[0])+'" onclick="addToCart(this.dataset.code)">+ Sumar</button></div></div>';
+  }).join('');
+}
+function addToCart(code){
+  const item=EX.find(function(x){return x[0]===code;});
+  if(!item)return;
+  const cur=CART.get(code);
+  CART.set(code,{code:item[0],desc:item[1],tier:item[2],qty:(cur?cur.qty:0)+1});
+  toast('Agregado: '+item[0]);
+  renderCart();
+}
+function updCart(code,d){
+  const cur=CART.get(code);if(!cur)return;
+  if(cur.qty+d<=0)CART.delete(code);else cur.qty+=d;
+  renderCart();
+}
+function clearCart(){CART.clear();renderCart();}
+function buildOrderText(){
+  const items=Array.from(CART.values());
+  const nm=(document.getElementById('cliName').value||'').trim();
+  const ph=(document.getElementById('cliPhone').value||'').trim();
+  const cm=(document.getElementById('cliComments').value||'').trim();
+  const lines=['*Solicitud de Refacciones - Refacciones MD*','Fecha y hora de solicitud: '+new Date().toLocaleString('es-MX')];
+  if(nm)lines.push('Nombre: '+nm);
+  if(ph)lines.push('Contacto: '+ph);
+  lines.push('');
+  if(items.length){
+    items.forEach(function(x,i){const ti=tierInfo(x.tier);lines.push((i+1)+'. Código: *'+x.code+'* · '+x.desc+' | Cant: *'+x.qty+'* | '+ti.status);});
+  }else{lines.push('(Sin piezas agregadas)');}
+  if(cm){lines.push('');lines.push('Comentarios: '+cm);}
+  lines.push('');lines.push(ACT_TEXT);
+  return lines.join('\\n');
+}
+function refreshOrderPreview(){document.getElementById('orderPreview').value=buildOrderText();}
+function renderCart(){
+  const items=Array.from(CART.values());
+  document.getElementById('cartCount').textContent=String(items.length);
+  const box=document.getElementById('cartItemsArea');
+  if(!items.length){box.innerHTML='<div style="font-size:12.5px;color:var(--muted);margin-bottom:8px">Aún no has agregado piezas.</div>';}
+  else{
+    box.innerHTML=items.map(function(c){
+      const ti=tierInfo(c.tier);
+      return '<div class="subcard '+ti.sub+'" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><b class="mono">'+esc(c.code)+'</b> · '+esc(c.desc)+'<div style="font-size:11.5px;color:var(--muted)">'+ti.status+'</div></div><div style="display:flex;align-items:center;gap:4px"><button type="button" class="btn btn-sec btn-sm" data-code="'+esc(c.code)+'" onclick="updCart(this.dataset.code,-1)">-</button><b style="padding:0 6px">'+c.qty+'</b><button type="button" class="btn btn-sec btn-sm" data-code="'+esc(c.code)+'" onclick="updCart(this.dataset.code,1)">+</button></div></div>';
+    }).join('');
+  }
+  refreshOrderPreview();
+}
+renderCart();
+
+function sanitizeFile(b){return String(b||'Solicitud_Refacciones').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/[^A-Za-z0-9_\\-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,60)||'Solicitud_Refacciones';}
+function rrect(ctx,x,y,w,h,r){
+  const a=Array.isArray(r)?r:[r,r,r,r];
+  ctx.beginPath();ctx.moveTo(x+a[0],y);ctx.lineTo(x+w-a[1],y);ctx.quadraticCurveTo(x+w,y,x+w,y+a[1]);
+  ctx.lineTo(x+w,y+h-a[2]);ctx.quadraticCurveTo(x+w,y+h,x+w-a[2],y+h);ctx.lineTo(x+a[3],y+h);
+  ctx.quadraticCurveTo(x,y+h,x,y+h-a[3]);ctx.lineTo(x,y+a[0]);ctx.quadraticCurveTo(x,y,x+a[0],y);ctx.closePath();
+}
+function wrapTxt(ctx,txt,mw){
+  const out=[];String(txt||'').split(/\\r?\\n/).forEach(function(p){
+    const words=p.trim().split(/\\s+/).filter(Boolean);if(!words.length){out.push('');return;}
+    let cur='';words.forEach(function(w){const cand=cur?cur+' '+w:w;if(ctx.measureText(cand).width<=mw)cur=cand;else{if(cur)out.push(cur);cur=w;}});
+    if(cur)out.push(cur);
+  });return out.length?out:[''];
+}
+function renderHdPng(doc){
+  const W=1000,SC=2,OP=28,CX=OP,CW=W-OP*2,IP=28,IX=CX+IP,IW=CW-IP*2;
+  const mc=document.createElement('canvas');mc.width=W;mc.height=100;const mctx=mc.getContext('2d');
+  const FH='"Barlow Semi Condensed","Segoe UI",Arial,sans-serif',FB='"Barlow","Segoe UI",Arial,sans-serif',FM='ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
+  const cols=[{h:'#',a:'center',w:8},{h:'Código',a:'left',w:20,m:1},{h:'Descripción',a:'left',w:42},{h:'Cant.',a:'center',w:10},{h:'Estatus',a:'center',w:20}];
+  const tw=cols.reduce(function(s,c){return s+c.w;},0);
+  const cws=cols.map(function(c){return (c.w/tw)*IW;});
+  const rowLayouts=doc.rows.map(function(row){
+    let ml=1;const wc=cols.map(function(c,ci){mctx.font=c.m?'700 13px '+FM:'600 13.5px '+FB;const ls=wrapTxt(mctx,row[ci],Math.max(24,cws[ci]-18));if(ls.length>ml)ml=ls.length;return ls;});
+    return{wc:wc,h:Math.max(38,ml*18+18)};
+  });
+  const metaPairs=[];for(let i=0;i<doc.meta.length;i+=2)metaPairs.push([doc.meta[i],doc.meta[i+1]||null]);
+  const metaCW=(IW-44)/2;
+  const metaPH=metaPairs.map(function(p){mctx.font='700 14px '+FB;const la=wrapTxt(mctx,p[0].v,metaCW),lb=p[1]?wrapTxt(mctx,p[1].v,metaCW):[];return 20+Math.max(la.length,lb.length)*19;});
+  const metaH=metaPairs.length?24+metaPH.reduce(function(s,h){return s+h;},0)+(metaPairs.length-1)*10:0;
+  const headerH=104,kpiH=76,tblH=38+rowLayouts.reduce(function(s,r){return s+r.h;},0);
+  mctx.font='600 12.5px '+FB;const noteLs=wrapTxt(mctx,doc.note,IW-28),noteH=noteLs.length*18+20;
+  const cardH=headerH+20+(metaH?metaH+14:0)+kpiH+14+tblH+14+noteH+12+54;
+  const totalH=OP*2+cardH;
+  const cv=document.createElement('canvas');cv.width=W*SC;cv.height=totalH*SC;const ctx=cv.getContext('2d');ctx.scale(SC,SC);
+  ctx.fillStyle='#EEF2F7';ctx.fillRect(0,0,W,totalH);
+  ctx.save();ctx.shadowColor='rgba(9,30,58,0.12)';ctx.shadowBlur=22;ctx.shadowOffsetY=8;rrect(ctx,CX,OP,CW,cardH,20);ctx.fillStyle='#FFFFFF';ctx.fill();ctx.restore();
+  rrect(ctx,CX,OP,CW,cardH,20);ctx.strokeStyle='#CBD5E1';ctx.lineWidth=1.5;ctx.stroke();
+  rrect(ctx,CX,OP,CW,headerH,[20,20,0,0]);ctx.fillStyle='#091E3A';ctx.fill();
+  const bx=IX,by=OP+22,g=ctx.createLinearGradient(bx,by,bx+54,by+54);g.addColorStop(0,'#0B5ED7');g.addColorStop(1,'#00B4D8');
+  rrect(ctx,bx,by,54,54,13);ctx.fillStyle=g;ctx.fill();
+  ctx.fillStyle='#FFFFFF';ctx.font='800 24px '+FH;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('MD',bx+27,by+28);
+  ctx.textAlign='left';ctx.textBaseline='alphabetic';
+  ctx.fillStyle='#38BDF8';ctx.font='800 12px '+FB;ctx.fillText('REFACCIONES MD  ·  CATÁLOGO DE CLIENTES',bx+70,OP+34);
+  ctx.fillStyle='#FFFFFF';ctx.font='800 26px '+FH;ctx.fillText(doc.title,bx+70,OP+62);
+  ctx.fillStyle='#CBD5E1';ctx.font='500 14px '+FB;ctx.fillText(doc.subtitle,bx+70,OP+84);
+  ctx.font='800 12.5px '+FB;const pw=Math.min(200,ctx.measureText(doc.badge).width+26),px=CX+CW-IP-pw,py=OP+24;
+  rrect(ctx,px,py,pw,30,15);ctx.fillStyle='rgba(56,189,248,0.2)';ctx.fill();ctx.strokeStyle='rgba(56,189,248,0.55)';ctx.lineWidth=1;ctx.stroke();
+  ctx.fillStyle='#7DD3FC';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(doc.badge,px+pw/2,py+15.5);ctx.textBaseline='alphabetic';
+  let y=OP+headerH+20;
+  if(metaH){
+    rrect(ctx,IX,y,IW,metaH,12);ctx.fillStyle='#F6F8FB';ctx.fill();ctx.strokeStyle='#D8E2EE';ctx.stroke();
+    rrect(ctx,IX,y,6,metaH,[12,0,0,12]);ctx.fillStyle='#0B5ED7';ctx.fill();
+    let my=y+14;
+    metaPairs.forEach(function(p,idx){
+      const dm=function(it,ix){ctx.textAlign='left';ctx.fillStyle='#5A6E89';ctx.font='800 10.5px '+FB;ctx.fillText(it.l.toUpperCase(),ix,my+10);ctx.fillStyle='#10223B';ctx.font='700 14px '+FB;wrapTxt(ctx,it.v,metaCW).forEach(function(vl,li){ctx.fillText(vl,ix,my+27+li*19);});};
+      dm(p[0],IX+18);if(p[1])dm(p[1],IX+26+metaCW);my+=metaPH[idx]+10;
+    });
+    y+=metaH+14;
+  }
+  const kw=(IW-12)/2;
+  doc.kpis.forEach(function(k,i){
+    const kx=IX+i*(kw+12);rrect(ctx,kx,y,kw,kpiH,12);ctx.fillStyle='#FFFFFF';ctx.fill();ctx.strokeStyle='#D8E2EE';ctx.lineWidth=1.2;ctx.stroke();
+    rrect(ctx,kx,y,kw,5,[12,12,0,0]);ctx.fillStyle=k.c;ctx.fill();
+    ctx.textAlign='center';ctx.fillStyle=k.c;ctx.font='800 22px '+FH;ctx.fillText(k.v,kx+kw/2,y+40);
+    ctx.fillStyle='#5A6E89';ctx.font='700 11.5px '+FB;ctx.fillText(k.l.toUpperCase(),kx+kw/2,y+60);
+  });
+  y+=kpiH+14;
+  rrect(ctx,IX,y,IW,38,[10,10,0,0]);ctx.fillStyle='#091E3A';ctx.fill();
+  let cx=IX;ctx.fillStyle='#FFFFFF';ctx.font='800 12px '+FB;ctx.textBaseline='middle';
+  cols.forEach(function(c,ci){const cw=cws[ci];ctx.textAlign=c.a;const tx=c.a==='right'?cx+cw-10:c.a==='center'?cx+cw/2:cx+10;ctx.fillText(c.h.toUpperCase(),tx,y+20);cx+=cw;});
+  ctx.textBaseline='alphabetic';y+=38;
+  rowLayouts.forEach(function(rl,ri){
+    ctx.fillStyle=ri%2===0?'#FFFFFF':'#F8FAFC';ctx.fillRect(IX,y,IW,rl.h);
+    ctx.strokeStyle='#E2E8F0';ctx.lineWidth=1;ctx.strokeRect(IX,y,IW,rl.h);
+    let rx=IX;
+    cols.forEach(function(c,ci){
+      const cw=cws[ci],ls=rl.wc[ci],raw=String(doc.rows[ri][ci]||'');
+      let col='#10223B';
+      if(/disponible/i.test(raw)&&!/no disponible/i.test(raw))col='#15803D';
+      else if(/limitada/i.test(raw))col='#C2410C';
+      else if(/no disp/i.test(raw))col='#DC2626';
+      else if(c.m)col='#0847A6';
+      ctx.fillStyle=col;ctx.font=c.m?'700 13px '+FM:'600 13.5px '+FB;ctx.textAlign=c.a;
+      const tx=c.a==='right'?rx+cw-10:c.a==='center'?rx+cw/2:rx+10,sy=y+(rl.h-(ls.length-1)*18)/2+4;
+      ls.forEach(function(ln,li){ctx.fillText(ln,tx,sy+li*18);});rx+=cw;
+    });
+    y+=rl.h;
+  });
+  y+=14;
+  rrect(ctx,IX,y,IW,noteH,10);ctx.fillStyle='#FEF3C7';ctx.fill();ctx.strokeStyle='#FCD34D';ctx.stroke();
+  ctx.textAlign='left';ctx.fillStyle='#92400E';ctx.font='600 12.5px '+FB;
+  noteLs.forEach(function(nl,li){ctx.fillText(nl,IX+14,y+21+li*18);});
+  y+=noteH+12;
+  ctx.strokeStyle='#D8E2EE';ctx.beginPath();ctx.moveTo(IX,y+4);ctx.lineTo(IX+IW,y+4);ctx.stroke();
+  ctx.fillStyle='#5A6E89';ctx.font='600 11.5px '+FB;ctx.textAlign='left';ctx.fillText('Generado: '+doc.stamp,IX,y+25);
+  ctx.textAlign='right';ctx.font='700 11.5px '+FB;ctx.fillText('Refacciones MD · Catálogo Público',IX+IW,y+25);
+  return cv.toDataURL('image/png',1.0);
+}
+
+function pdfCleanStr(s){
+  return String(s||'').replace(/[—–]/g,'-').replace(/[·•]/g,'-').replace(/[^\\x20-\\xFF]/g,'').replace(/\\\\/g,'\\\\\\\\').replace(/\\(/g,'\\\\(').replace(/\\)/g,'\\\\)');
+}
+function pdfSplit(s,maxCh){
+  const words=String(s||'').split(/\\s+/).filter(Boolean);if(!words.length)return[''];
+  const ls=[];let cur='';
+  words.forEach(function(w){const c=cur?cur+' '+w:w;if(c.length<=maxCh)cur=c;else{if(cur)ls.push(cur);while(w.length>maxCh){ls.push(w.slice(0,maxCh));w=w.slice(maxCh);}cur=w;}});
+  if(cur)ls.push(cur);return ls;
+}
+function buildPdfBlob(doc){
+  const PW=612,PH=792,M=38,CW=PW-M*2;
+  const pages=[];let curOps=[];
+  function pushPage(){curOps=[];pages.push(curOps);}
+  function rectFill(x,yTop,w,h,r,g,b){curOps.push((r/255).toFixed(3)+' '+(g/255).toFixed(3)+' '+(b/255).toFixed(3)+' rg '+x.toFixed(1)+' '+(PH-yTop-h).toFixed(1)+' '+w.toFixed(1)+' '+h.toFixed(1)+' re f');}
+  function rectStroke(x,yTop,w,h,r,g,b){curOps.push((r/255).toFixed(3)+' '+(g/255).toFixed(3)+' '+(b/255).toFixed(3)+' RG 0.6 w '+x.toFixed(1)+' '+(PH-yTop-h).toFixed(1)+' '+w.toFixed(1)+' '+h.toFixed(1)+' re S');}
+  function drawText(x,yTop,txt,font,sz,r,g,b){
+    curOps.push('BT /'+font+' '+sz+' Tf '+(r/255).toFixed(3)+' '+(g/255).toFixed(3)+' '+(b/255).toFixed(3)+' rg '+x.toFixed(1)+' '+(PH-yTop).toFixed(1)+' Td ('+pdfCleanStr(txt)+') Tj ET');
+  }
+  pushPage();
+  rectFill(M,M,CW,64,9,30,58);
+  rectFill(M+12,M+12,36,36,11,94,215);
+  drawText(M+21,M+35,'MD','F2',14,255,255,255);
+  drawText(M+58,M+22,'REFACCIONES MD  -  CATALOGO DE CLIENTES','F2',8,56,189,248);
+  drawText(M+58,M+39,doc.title,'F2',14,255,255,255);
+  drawText(M+58,M+53,doc.subtitle+'  |  '+doc.badge,'F1',9,203,213,225);
+  let y=M+76;
+  rectFill(M,y,CW,46,246,248,251);rectStroke(M,y,CW,46,216,226,238);rectFill(M,y,4,46,11,94,215);
+  doc.meta.slice(0,3).forEach(function(m,i){
+    const mx=M+12+(i%2)*(CW/2),my=y+(i>=2?34:16);
+    drawText(mx,my,m.l.toUpperCase()+': '+m.v.slice(0,42),'F2',8.5,16,34,59);
+  });
+  y+=58;
+  const kw=(CW-10)/2;
+  doc.kpis.forEach(function(k,i){
+    const kx=M+i*(kw+10);rectFill(kx,y,kw,42,255,255,255);rectStroke(kx,y,kw,42,216,226,238);rectFill(kx,y,kw,4,11,94,215);
+    drawText(kx+14,y+22,k.v,'F2',14,11,94,215);drawText(kx+14,y+35,k.l.toUpperCase(),'F2',7.5,90,110,137);
+  });
+  y+=54;
+  const colW=[34,98,232,48,124],colX=[M,M+34,M+132,M+364,M+412],colH=['#','CODIGO','DESCRIPCION','CANT.','ESTATUS'];
+  function drawTblHead(){
+    rectFill(M,y,CW,22,9,30,58);
+    colH.forEach(function(h,ci){drawText(colX[ci]+6,y+15,h,'F2',8,255,255,255);});
+    y+=22;
+  }
+  drawTblHead();
+  doc.rows.forEach(function(row,ri){
+    const descLs=pdfSplit(row[2],40);
+    const rh=Math.max(20,descLs.length*11+8);
+    if(y+rh>PH-55){pushPage();y=M;drawTblHead();}
+    if(ri%2===1)rectFill(M,y,CW,rh,248,250,252);
+    rectStroke(M,y,CW,rh,226,232,240);
+    drawText(colX[0]+8,y+14,row[0],'F1',8.5,16,34,59);
+    drawText(colX[1]+6,y+14,row[1],'F3',8.5,8,71,166);
+    descLs.forEach(function(dl,li){drawText(colX[2]+6,y+13+li*11,dl,'F1',8.5,16,34,59);});
+    drawText(colX[3]+12,y+14,row[3],'F2',8.5,16,34,59);
+    const st=String(row[4]||'');
+    const cr=/no disp/i.test(st)?[220,38,38]:/limitada/i.test(st)?[194,65,12]:[21,128,61];
+    drawText(colX[4]+6,y+14,st,'F2',8,cr[0],cr[1],cr[2]);
+    y+=rh;
+  });
+  y+=12;
+  if(y+26>PH-48){pushPage();y=M;}
+  rectFill(M,y,CW,24,254,243,199);rectStroke(M,y,CW,24,252,211,77);
+  drawText(M+10,y+15,doc.note,'F1',8,146,64,14);
+  const totalP=pages.length;
+  const pageStreams=pages.map(function(ops,pi){
+    const fOps=ops.slice();
+    fOps.push('0.847 0.886 0.933 RG 0.6 w '+M+' 34 m '+(PW-M)+' 34 l S');
+    fOps.push('BT /F1 7.5 Tf 0.35 0.43 0.53 rg '+M+' 22 Td ('+pdfCleanStr('Generado: '+doc.stamp+'  -  Refacciones MD  -  Pagina '+(pi+1)+' de '+totalP)+') Tj ET');
+    return fOps.join('\\n');
+  });
+  const objs=[];
+  objs.push('<< /Type /Catalog /Pages 2 0 R >>');
+  const pageObjIds=pageStreams.map(function(_,i){return 6+i*2;});
+  objs.push('<< /Type /Pages /Kids ['+pageObjIds.map(function(id){return id+' 0 R';}).join(' ')+'] /Count '+totalP+' >>');
+  objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+  objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold /Encoding /WinAnsiEncoding >>');
+  pageStreams.forEach(function(st,i){
+    const cId=7+i*2;
+    objs.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+PW+' '+PH+'] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents '+cId+' 0 R >>');
+    objs.push('<< /Length '+st.length+' >>\\nstream\\n'+st+'\\nendstream');
+  });
+  let pdf='%PDF-1.4\\n';const offs=[0];
+  objs.forEach(function(o,idx){offs.push(pdf.length);pdf+=(idx+1)+' 0 obj\\n'+o+'\\nendobj\\n';});
+  const xrefPos=pdf.length;
+  pdf+='xref\\n0 '+(objs.length+1)+'\\n0000000000 65535 f \\n';
+  for(let i=1;i<=objs.length;i++){pdf+=String(offs[i]).padStart(10,'0')+' 00000 n \\n';}
+  pdf+='trailer\\n<< /Size '+(objs.length+1)+' /Root 1 0 R >>\\nstartxref\\n'+xrefPos+'\\n%%EOF';
+  const bytes=new Uint8Array(pdf.length);for(let i=0;i<pdf.length;i++)bytes[i]=pdf.charCodeAt(i)&0xFF;
+  return new Blob([bytes],{type:'application/pdf'});
+}
+
+function buildXlsxBlob(sheetName,aoa){
+  const enc=new TextEncoder();
+  const xe=function(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');};
+  const cl=function(n){let s='';while(n>=0){s=String.fromCharCode(65+(n%26))+s;n=Math.floor(n/26)-1;}return s;};
+  const rowsXml=aoa.map(function(row,ri){
+    return '<row r="'+(ri+1)+'">'+row.map(function(v,ci){
+      const ref=cl(ci)+(ri+1);
+      if(typeof v==='number'&&Number.isFinite(v))return '<c r="'+ref+'"><v>'+v+'</v></c>';
+      return '<c r="'+ref+'" t="inlineStr"><is><t xml:space="preserve">'+xe(v)+'</t></is></c>';
+    }).join('')+'</row>';
+  }).join('');
+  const sn=xe(String(sheetName||'Pedido').replace(/[\\\\\\/?*\\[\\]:]/g,'_').slice(0,31)||'Pedido');
+  const files=[
+    ['[Content_Types].xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'],
+    ['_rels/.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+    ['xl/workbook.xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="'+sn+'" sheetId="1" r:id="rId1"/></sheets></workbook>'],
+    ['xl/_rels/workbook.xml.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'],
+    ['xl/worksheets/sheet1.xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'+rowsXml+'</sheetData></worksheet>']
+  ];
+  const ct=new Uint32Array(256);for(let i=0;i<256;i++){let c=i;for(let k=0;k<8;k++)c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1);ct[i]=c>>>0;}
+  const crc32=function(u){let c=0xFFFFFFFF;for(let i=0;i<u.length;i++)c=ct[(c^u[i])&0xFF]^(c>>>8);return(c^0xFFFFFFFF)>>>0;};
+  const locs=[],cens=[];let off=0;
+  files.forEach(function(f){
+    const nb=enc.encode(f[0]),db=enc.encode(f[1]),crc=crc32(db);
+    const lh=new Uint8Array(30+nb.length),lv=new DataView(lh.buffer);
+    lv.setUint32(0,0x04034b50,true);lv.setUint16(4,20,true);lv.setUint16(6,0x0800,true);
+    lv.setUint32(14,crc,true);lv.setUint32(18,db.length,true);lv.setUint32(22,db.length,true);lv.setUint16(26,nb.length,true);lh.set(nb,30);
+    locs.push(lh,db);
+    const ch=new Uint8Array(46+nb.length),cv=new DataView(ch.buffer);
+    cv.setUint32(0,0x02014b50,true);cv.setUint16(4,20,true);cv.setUint16(6,20,true);cv.setUint16(8,0x0800,true);
+    cv.setUint32(16,crc,true);cv.setUint32(20,db.length,true);cv.setUint32(24,db.length,true);cv.setUint16(28,nb.length,true);cv.setUint32(42,off,true);ch.set(nb,46);
+    cens.push(ch);off+=lh.length+db.length;
+  });
+  const cdSz=cens.reduce(function(s,a){return s+a.length;},0);
+  const eocd=new Uint8Array(22),ev=new DataView(eocd.buffer);
+  ev.setUint32(0,0x06054b50,true);ev.setUint16(8,files.length,true);ev.setUint16(10,files.length,true);ev.setUint32(12,cdSz,true);ev.setUint32(16,off,true);
+  const out=new Uint8Array(off+cdSz+22);let p=0;
+  locs.concat(cens,[eocd]).forEach(function(part){out.set(part,p);p+=part.length;});
+  return new Blob([out],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+
+async function shareFileOrDownload(file,title){
+  if(navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]}))){
+    try{await navigator.share({title:title,files:[file]});return;}catch(e){if(e&&e.name==='AbortError')return;}
+  }
+  const u=URL.createObjectURL(file),a=document.createElement('a');a.href=u;a.download=file.name;a.click();
+  setTimeout(function(){URL.revokeObjectURL(u);},5000);
+  toast(file.name+' descargado — listo para enviar');
+}
+function openShareModal(){
+  if(!CART.size)return toast('Agrega al menos una pieza');
+  const items=Array.from(CART.values());
+  const nm=(document.getElementById('cliName').value||'').trim()||'No especificado';
+  const ph=(document.getElementById('cliPhone').value||'').trim()||'No especificado';
+  const cm=(document.getElementById('cliComments').value||'').trim();
+  const totalPzas=items.reduce(function(s,x){return s+x.qty;},0);
+  const base=sanitizeFile('Solicitud_Refacciones_'+(nm==='No especificado'?'Cliente':nm));
+  const stamp=new Date().toLocaleString('es-MX');
+  const doc={
+    title:'Solicitud de Refacciones',
+    subtitle:'Pedido Levantado desde Catálogo de Clientes',
+    badge:items.length+' PARTIDAS',
+    stamp:stamp,
+    text:buildOrderText(),
+    meta:[{l:'Cliente / Solicitante',v:nm},{l:'Teléfono de Contacto',v:ph}].concat(cm?[{l:'Comentarios',v:cm}]:[]),
+    kpis:[{l:'Códigos',v:String(items.length),c:'#0B5ED7'},{l:'Total Piezas',v:String(totalPzas),c:'#0096C7'}],
+    rows:items.map(function(x,i){return [String(i+1),x.code,x.desc,String(x.qty),tierInfo(x.tier).doc];}),
+    note:'Actualización de inventario: '+ACT_TEXT+'. Existencias sujetas a confirmación.'
+  };
+  closeShareModal();
+  const pngUrl=renderHdPng(doc);
+  const pdfBlob=buildPdfBlob(doc),pdfUrl=URL.createObjectURL(pdfBlob);
+  const aoa=[['SOLICITUD DE REFACCIONES · REFACCIONES MD'],['Fecha y hora',stamp],['Cliente / Solicitante',nm],['Teléfono',ph]].concat(cm?[['Comentarios',cm]]:[]).concat([[],['#','Código','Descripción','Cant.','Estatus']],items.map(function(x,i){return [i+1,x.code,x.desc,x.qty,tierInfo(x.tier).doc];}));
+  const xlsxBlob=buildXlsxBlob('Pedido',aoa),xlsxUrl=URL.createObjectURL(xlsxBlob);
+  SHARE_STATE={doc:doc,pngUrl:pngUrl,pngName:base+'.png',pdfBlob:pdfBlob,pdfUrl:pdfUrl,pdfName:base+'.pdf',xlsxBlob:xlsxBlob,xlsxUrl:xlsxUrl,xlsxName:base+'.xlsx'};
+  document.getElementById('modalBody').innerHTML=
+    '<div class="sec-head"><div><h3 class="sec-title">📤 Compartir Documento</h3><div style="font-size:11.5px;color:var(--muted)">PDF multipágina, Excel (.xlsx) e Imagen HD (2000px)</div></div><button type="button" class="btn btn-sec btn-sm" onclick="closeShareModal()">✕</button></div>'+
+    '<div class="subcard" style="padding:8px;margin-bottom:10px;background:#EEF2F7"><img src="'+pngUrl+'" alt="Vista previa" style="width:100%;display:block;border-radius:10px;border:1px solid var(--border)"/></div>'+
+    '<div class="grid-2" style="margin-bottom:8px"><button type="button" class="btn btn-pri" onclick="sharePdf()">📄 Enviar PDF</button><button type="button" class="btn btn-green" onclick="sharePng()">🖼️ Enviar Imagen HD</button></div>'+
+    '<div class="grid-2" style="margin-bottom:8px"><a class="btn btn-sec btn-sm" download="'+esc(SHARE_STATE.pdfName)+'" href="'+pdfUrl+'">⬇️ Descargar PDF</a><a class="btn btn-sec btn-sm" download="'+esc(SHARE_STATE.pngName)+'" href="'+pngUrl+'">⬇️ Descargar Imagen</a></div>'+
+    '<div class="grid-2" style="margin-bottom:8px"><button type="button" class="btn btn-purple" onclick="shareXlsx()">📊 Enviar Excel</button><a class="btn btn-sec btn-sm" style="min-height:44px" download="'+esc(SHARE_STATE.xlsxName)+'" href="'+xlsxUrl+'">⬇️ Descargar Excel</a></div>'+
+    '<div class="grid-2"><button type="button" class="btn btn-sec btn-sm" onclick="shareTxt()">💬 Enviar Texto</button><button type="button" class="btn btn-sec btn-sm" onclick="copyTxt()">📋 Copiar Texto</button></div>';
+  document.getElementById('modalRoot').classList.remove('hidden');
+}
+function closeShareModal(){
+  document.getElementById('modalRoot').classList.add('hidden');
+  if(SHARE_STATE){try{URL.revokeObjectURL(SHARE_STATE.pdfUrl);}catch(_){}try{URL.revokeObjectURL(SHARE_STATE.xlsxUrl);}catch(_){}}
+  SHARE_STATE=null;
+}
+async function sharePdf(){if(SHARE_STATE)await shareFileOrDownload(new File([SHARE_STATE.pdfBlob],SHARE_STATE.pdfName,{type:'application/pdf'}),SHARE_STATE.doc.title);}
+async function sharePng(){if(!SHARE_STATE)return;const r=await fetch(SHARE_STATE.pngUrl);const b=await r.blob();await shareFileOrDownload(new File([b],SHARE_STATE.pngName,{type:'image/png'}),SHARE_STATE.doc.title);}
+async function shareXlsx(){if(SHARE_STATE)await shareFileOrDownload(new File([SHARE_STATE.xlsxBlob],SHARE_STATE.xlsxName,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),SHARE_STATE.doc.title);}
+async function shareTxt(){
+  if(!SHARE_STATE)return;const t=SHARE_STATE.doc.text;
+  try{if(navigator.clipboard)await navigator.clipboard.writeText(t);}catch(_){}
+  if(navigator.share){try{await navigator.share({title:SHARE_STATE.doc.title,text:t});return;}catch(e){if(e&&e.name==='AbortError')return;}}
+  toast('Texto copiado al portapapeles (listo para WhatsApp/Correo)');
+}
+async function copyTxt(){
+  if(!SHARE_STATE)return;const t=SHARE_STATE.doc.text;
+  try{if(navigator.clipboard)await navigator.clipboard.writeText(t);}catch(_){const ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();}
+  toast('Texto copiado al portapapeles');
+}
+<\/script>
+</body>
+</html>`;
     downloadBlob(html, 'text/html', `Catalogo_Publico_RefaccionesMD_${todayISO()}.html`);
     toast('HTML público offline descargado');
   }
@@ -3071,6 +3891,7 @@ export function initMdSuite() {
     State.sales = [];
     State.desglose = [];
     State.batchRes = null;
+    State.exSingleList = [];
     State.cobRes = null;
     State.cobExtraSheets = [];
     State.mailRes = null;
@@ -3446,6 +4267,20 @@ export function initMdSuite() {
           <button class="seg-tab ${State.themeMode === 'LIGHT' ? 'active' : ''}" onclick="setThemeMode('LIGHT');openAppInfoModal()">Claro</button>
           <button class="seg-tab ${State.themeMode === 'DARK' ? 'active' : ''}" onclick="setThemeMode('DARK');openAppInfoModal()">Oscuro</button>
         </div>
+        ${
+          isChristmasSeason()
+            ? `<div class="divider"></div>
+        <div class="switch-row">
+          <div class="switch-meta">
+            <div class="switch-title">🎄 Modo navideño (hasta 31 dic)</div>
+            <div class="switch-desc">Serie de luces sutiles en el encabezado sin afectar tu trabajo</div>
+          </div>
+          <button type="button" role="switch" aria-checked="${getChristmasPref()}" class="md-switch ${getChristmasPref() ? 'on' : ''}" onclick="toggleChristmasPref()">
+            <span class="md-switch-thumb"></span>
+          </button>
+        </div>`
+            : ''
+        }
       </div>
 
       ${(() => {
@@ -3572,6 +4407,7 @@ export function initMdSuite() {
     State,
     toggleThemeQuick,
     setThemeMode,
+    toggleChristmasPref,
     toggleSoundQuick,
     toggleSoundPref,
     submitLogin,
@@ -3587,6 +4423,7 @@ export function initMdSuite() {
     processBatchQuote,
     addToPublicCart,
     updPublicCart,
+    refreshPublicOrderPreview,
     buildPublicOrderText,
     openUnavailMailModal,
     generateBatchPng,
@@ -3601,6 +4438,10 @@ export function initMdSuite() {
     exportMailTableXlsx,
     applyEnvFilter,
     updateExSingleResultsOnly,
+    toggleExSingleListItem,
+    removeExSingleListItem,
+    clearExSingleList,
+    clearExSingleSearch,
     updateExPubResultsOnly,
     updateVentasResultsOnly,
     shareVentasSummary,
@@ -3639,6 +4480,7 @@ export function initMdSuite() {
   // ---------- Arranque ----------
   loadLocalData();
   applyTheme();
+  setInterval(applyChristmasMode, 60 * 60 * 1000);
   attachButtonClickSoundListener();
   renderAuthOrApp();
   if (typeof navigator !== 'undefined' && navigator.onLine) {
