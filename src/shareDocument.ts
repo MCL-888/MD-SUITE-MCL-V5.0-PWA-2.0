@@ -1,3 +1,6 @@
+import {Capacitor} from '@capacitor/core';
+import {Directory, Filesystem} from '@capacitor/filesystem';
+import {Share} from '@capacitor/share';
 import {jsPDF} from 'jspdf';
 
 export interface ShareKpi {
@@ -1009,7 +1012,58 @@ export function generateShareExcelBlob(doc: ShareDocPayload, xlsxLib: any): {blo
   };
 }
 
+function arrayBufferToBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  return arrayBufferToBase64(await blob.arrayBuffer());
+}
+
+function isShareCanceledError(err: any): boolean {
+  const name = String(err?.name || '');
+  const msg = String(err?.message || err || '');
+  return name === 'AbortError' || /cancel/i.test(msg);
+}
+
+function triggerBrowserDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.rel = 'noopener';
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => {
+    try {
+      URL.revokeObjectURL(url);
+    } catch (_) {}
+  }, 60000);
+}
+
+export function dataUrlToFileSync(dataUrl: string, filename: string, mime = 'image/png'): File {
+  const parts = String(dataUrl || '').split(',');
+  const b64 = parts[1] || '';
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return new File([bytes], filename, {type: mime});
+}
+
 export async function dataUrlToFile(dataUrl: string, filename: string, mime = 'image/png'): Promise<File> {
+  if (String(dataUrl || '').startsWith('data:')) {
+    return dataUrlToFileSync(dataUrl, filename, mime);
+  }
   const res = await fetch(dataUrl);
   const blob = await res.blob();
   return new File([blob], filename, {type: mime});
@@ -1020,20 +1074,113 @@ export async function shareFileWithFallback(
   title: string,
   fallbackToast: (msg: string) => void,
 ): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const base64 = await blobToBase64(file);
+      const written = await Filesystem.writeFile({
+        path: file.name,
+        data: base64,
+        directory: Directory.Cache,
+        recursive: true,
+      });
+      await Share.share({
+        title,
+        dialogTitle: `Compartir ${file.name}`,
+        files: [written.uri],
+      });
+      return;
+    } catch (e: any) {
+      if (isShareCanceledError(e)) return;
+      fallbackToast(`No se pudo abrir el menú de envío (${e?.message || 'error nativo'})`);
+      return;
+    }
+  }
+
   const nav = navigator as Navigator & {canShare?: (data: ShareData) => boolean};
   if (nav.share && (!nav.canShare || nav.canShare({files: [file]}))) {
     try {
       await nav.share({title, files: [file]});
       return;
     } catch (e: any) {
-      if (e && e.name === 'AbortError') return;
+      if (isShareCanceledError(e)) return;
     }
   }
-  const url = URL.createObjectURL(file);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = file.name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  triggerBrowserDownload(file, file.name);
   fallbackToast(`${file.name} descargado — listo para enviar`);
+}
+
+export async function downloadBlobUniversal(
+  blob: Blob,
+  filename: string,
+  title: string,
+  feedbackToast: (msg: string) => void,
+): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const base64 = await blobToBase64(blob);
+      try {
+        await Filesystem.writeFile({
+          path: `RefaccionesMD/${filename}`,
+          data: base64,
+          directory: Directory.Documents,
+          recursive: true,
+        });
+        feedbackToast(`Guardado en Documentos/RefaccionesMD/${filename}`);
+        return;
+      } catch {
+        const cached = await Filesystem.writeFile({
+          path: filename,
+          data: base64,
+          directory: Directory.Cache,
+          recursive: true,
+        });
+        await Share.share({
+          title,
+          dialogTitle: `Guardar ${filename}`,
+          files: [cached.uri],
+        });
+        return;
+      }
+    } catch (e: any) {
+      if (isShareCanceledError(e)) return;
+      feedbackToast(`No se pudo guardar ${filename}: ${e?.message || 'error'}`);
+      return;
+    }
+  }
+
+  triggerBrowserDownload(blob, filename);
+  feedbackToast(`${filename} descargado`);
+}
+
+export async function shareTextWithFallback(
+  text: string,
+  title: string,
+  feedbackToast: (msg: string) => void,
+): Promise<void> {
+  try {
+    if (navigator.clipboard) await navigator.clipboard.writeText(text);
+  } catch (_) {}
+
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await Share.share({
+        title,
+        text,
+        dialogTitle: 'Compartir texto',
+      });
+      return;
+    } catch (e: any) {
+      if (isShareCanceledError(e)) return;
+    }
+  }
+
+  if (navigator.share) {
+    try {
+      await navigator.share({title, text});
+      return;
+    } catch (e: any) {
+      if (isShareCanceledError(e)) return;
+    }
+  }
+  feedbackToast('Texto copiado al portapapeles (listo para pegar en WhatsApp/Correo)');
 }

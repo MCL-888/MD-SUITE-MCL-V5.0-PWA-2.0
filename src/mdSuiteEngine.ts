@@ -5,11 +5,14 @@
 import {
   buildFallbackDocFromText,
   dataUrlToFile,
+  dataUrlToFileSync,
+  downloadBlobUniversal,
   formatShortDateEs,
   generateShareExcelBlob,
   generateSharePdfBlob,
   renderSharePngDataUrl,
   shareFileWithFallback,
+  shareTextWithFallback,
   type ShareDocPayload,
 } from './shareDocument';
 import {
@@ -669,6 +672,7 @@ export function initMdSuite() {
   let activeShareState: {
     doc: ShareDocPayload;
     pngDataUrl: string;
+    pngBlob: Blob;
     pngFilename: string;
     pdfBlob: Blob;
     pdfUrl: string;
@@ -700,6 +704,7 @@ export function initMdSuite() {
     }
 
     const png = renderSharePngDataUrl(doc);
+    const pngBlob = dataUrlToFileSync(png.dataUrl, png.filename, 'image/png');
     const pdf = generateSharePdfBlob(doc);
     const pdfUrl = URL.createObjectURL(pdf.blob);
     const excelRes = doc.excelSheets?.length && typeof XLSX !== 'undefined' ? generateShareExcelBlob(doc, XLSX) : null;
@@ -708,6 +713,7 @@ export function initMdSuite() {
     activeShareState = {
       doc,
       pngDataUrl: png.dataUrl,
+      pngBlob,
       pngFilename: png.filename,
       pdfBlob: pdf.blob,
       pdfUrl,
@@ -720,8 +726,8 @@ export function initMdSuite() {
     const excelRowHtml =
       excelRes && excelUrl
         ? `<div class="grid-2" style="margin-bottom:8px">
-            <button class="btn btn-purple" onclick="shareActiveExcel()">📊 Enviar Excel</button>
-            <a class="btn btn-sec btn-sm" style="min-height:46px" download="${esc(excelRes.filename)}" href="${excelUrl}">⬇️ Descargar Excel</a>
+            <button type="button" class="btn btn-purple" onclick="shareActiveExcel()">📊 Enviar Excel</button>
+            <button type="button" class="btn btn-sec btn-sm" style="min-height:46px" onclick="downloadActiveExcel()">⬇️ Descargar Excel</button>
           </div>`
         : '';
 
@@ -739,17 +745,17 @@ export function initMdSuite() {
       </div>
 
       <div class="grid-2" style="margin-bottom:8px">
-        <button class="btn btn-pri" onclick="shareActivePdf()">📄 Enviar PDF</button>
-        <button class="btn btn-green" onclick="shareActivePng()">🖼️ Enviar Imagen HD</button>
+        <button type="button" class="btn btn-pri" onclick="shareActivePdf()">📄 Enviar PDF</button>
+        <button type="button" class="btn btn-green" onclick="shareActivePng()">🖼️ Enviar Imagen HD</button>
       </div>
       <div class="grid-2" style="margin-bottom:8px">
-        <a class="btn btn-sec btn-sm" download="${esc(pdf.filename)}" href="${pdfUrl}">⬇️ Descargar PDF</a>
-        <a class="btn btn-sec btn-sm" download="${esc(png.filename)}" href="${png.dataUrl}">⬇️ Descargar Imagen</a>
+        <button type="button" class="btn btn-sec btn-sm" onclick="downloadActivePdf()">⬇️ Descargar PDF</button>
+        <button type="button" class="btn btn-sec btn-sm" onclick="downloadActivePng()">⬇️ Descargar Imagen</button>
       </div>
       ${excelRowHtml}
       <div class="grid-2">
-        <button class="btn btn-sec btn-sm" onclick="shareActiveText()">💬 Enviar Texto</button>
-        <button class="btn btn-sec btn-sm" onclick="copyActiveShareText()">📋 Copiar Texto</button>
+        <button type="button" class="btn btn-sec btn-sm" onclick="shareActiveText()">💬 Enviar Texto</button>
+        <button type="button" class="btn btn-sec btn-sm" onclick="copyActiveShareText()">📋 Copiar Texto</button>
       </div>
     `);
   }
@@ -762,7 +768,7 @@ export function initMdSuite() {
 
   async function shareActivePng() {
     if (!activeShareState) return;
-    const file = await dataUrlToFile(activeShareState.pngDataUrl, activeShareState.pngFilename, 'image/png');
+    const file = new File([activeShareState.pngBlob], activeShareState.pngFilename, {type: 'image/png'});
     await shareFileWithFallback(file, activeShareState.doc.title, toast);
   }
 
@@ -774,21 +780,25 @@ export function initMdSuite() {
     await shareFileWithFallback(file, activeShareState.doc.title, toast);
   }
 
+  async function downloadActivePdf() {
+    if (!activeShareState) return;
+    await downloadBlobUniversal(activeShareState.pdfBlob, activeShareState.pdfFilename, activeShareState.doc.title, toast);
+  }
+
+  async function downloadActivePng() {
+    if (!activeShareState) return;
+    await downloadBlobUniversal(activeShareState.pngBlob, activeShareState.pngFilename, activeShareState.doc.title, toast);
+  }
+
+  async function downloadActiveExcel() {
+    if (!activeShareState?.excelBlob || !activeShareState.excelFilename) return;
+    await downloadBlobUniversal(activeShareState.excelBlob, activeShareState.excelFilename, activeShareState.doc.title, toast);
+  }
+
   async function shareActiveText() {
     if (!activeShareState) return;
     const {text, title} = activeShareState.doc;
-    try {
-      if (navigator.clipboard) await navigator.clipboard.writeText(text);
-    } catch (_) {}
-    if (navigator.share) {
-      try {
-        await navigator.share({title, text});
-        return;
-      } catch (e: any) {
-        if (e && e.name === 'AbortError') return;
-      }
-    }
-    toast('Texto copiado al portapapeles (listo para pegar en WhatsApp/Correo)');
+    await shareTextWithFallback(text, title, toast);
   }
 
   function copyActiveShareText() {
@@ -2492,8 +2502,8 @@ async function shareFileOrDownload(file,title){
   if(navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]}))){
     try{await navigator.share({title:title,files:[file]});return;}catch(e){if(e&&e.name==='AbortError')return;}
   }
-  const u=URL.createObjectURL(file),a=document.createElement('a');a.href=u;a.download=file.name;a.click();
-  setTimeout(function(){URL.revokeObjectURL(u);},5000);
+  const u=URL.createObjectURL(file),a=document.createElement('a');a.href=u;a.download=file.name;a.style.display='none';document.body.appendChild(a);a.click();a.remove();
+  setTimeout(function(){URL.revokeObjectURL(u);},60000);
   toast(file.name+' descargado — listo para enviar');
 }
 function openShareModal(){
@@ -2555,7 +2565,6 @@ async function copyTxt(){
 </body>
 </html>`;
     downloadBlob(html, 'text/html', `Catalogo_Publico_RefaccionesMD_${todayISO()}.html`);
-    toast('HTML público offline descargado');
   }
 
   /* ============================================================================
@@ -2825,7 +2834,7 @@ async function copyTxt(){
     };
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(toAoA(base, 'Concentrado Por Cobrar')), 'Concentrado');
     State.cobExtraSheets.forEach((s: any) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(toAoA(s.rows, s.tabName)), s.tabName));
-    XLSX.writeFile(wb, `${buildDocFilename('COB', 'GENERAL')}.xlsx`);
+    saveWorkbookXlsx(wb, `${buildDocFilename('COB', 'GENERAL')}.xlsx`);
   }
   function openCobMailTableModal(grpIdx: number) {
     const rows = grpIdx === -1 ? State.cobRes.allFiltered : State.cobRes.grouped[grpIdx].docs;
@@ -2884,7 +2893,7 @@ async function copyTxt(){
     if (!State.mailRes || typeof XLSX === 'undefined') return toast('Genera la tabla primero');
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([State.mailRes.hdrs, ...State.mailRes.rows]), 'TablaCorreo');
-    XLSX.writeFile(wb, `${buildDocFilename('COB', 'CORREO')}.xlsx`);
+    saveWorkbookXlsx(wb, `${buildDocFilename('COB', 'CORREO')}.xlsx`);
   }
 
   /* ============================================================================
@@ -3594,7 +3603,7 @@ async function copyTxt(){
       });
     });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(brRows), 'Detalle_Sucursales');
-    XLSX.writeFile(wb, `${buildDocFilename('AVA', 'GENERAL', repDate)}.xlsx`);
+    saveWorkbookXlsx(wb, `${buildDocFilename('AVA', 'GENERAL', repDate)}.xlsx`);
   }
   function exportClientVentasXlsx(gi: number) {
     if (typeof XLSX === 'undefined') return toast('SheetJS no disponible');
@@ -3639,7 +3648,7 @@ async function copyTxt(){
       ];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sheet2), 'Sucursales');
     }
-    XLSX.writeFile(wb, `${buildDocFilename('AVA', x.clientCode, repDate)}.xlsx`);
+    saveWorkbookXlsx(wb, `${buildDocFilename('AVA', x.clientCode, repDate)}.xlsx`);
   }
   function exportBranchVentasXlsx(gi: number, bi: number) {
     if (typeof XLSX === 'undefined') return toast('SheetJS no disponible');
@@ -3665,7 +3674,7 @@ async function copyTxt(){
       ['TOTAL SUCURSAL', b.rTot, b.oTot, pctInt(b.rTot, b.oTot) + '%', Math.max(0, b.oTot - b.rTot)],
     ];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Avance_Sucursal');
-    XLSX.writeFile(wb, `${buildDocFilename('AVA', `${x.clientCode}_${b.branch}`, repDate)}.xlsx`);
+    saveWorkbookXlsx(wb, `${buildDocFilename('AVA', `${x.clientCode}_${b.branch}`, repDate)}.xlsx`);
   }
   function computeDesgloseGroups() {
     const map = new Map<string, any[]>();
@@ -3698,7 +3707,7 @@ async function copyTxt(){
       ...computeDesgloseGroups().map((g) => [g.clientCode, g.clientName, g.state, g.bgp2w, g.bgp3w, g.advance, g.bgo, g.total]),
     ];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Desglose_BGP_BGO');
-    XLSX.writeFile(wb, `${buildDocFilename('AVA', 'BGP_BGO', repDate)}.xlsx`);
+    saveWorkbookXlsx(wb, `${buildDocFilename('AVA', 'BGP_BGO', repDate)}.xlsx`);
   }
 
   /* ============================================================================
@@ -3884,9 +3893,9 @@ async function copyTxt(){
           </div>
           <p style="font-size:12px;color:var(--muted);margin:0 0 10px 0">Procesamiento 100% local en tu navegador con SheetJS o sincronización desde Drive.</p>
           <div class="subcard" style="border-color:var(--cyan);margin-bottom:10px">
-            <div style="font-weight:800;font-size:13px;margin-bottom:2px">☁️ Sincronización Automática · Google Drive</div>
+            <div style="font-weight:800;font-size:13px;margin-bottom:2px">☁️ Sincronización Manual · Google Drive</div>
             <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px">
-              ${State.meta.driveLastSync ? `Última sinc.: ${esc(State.meta.driveLastSync)}` : 'Al abrir la app con internet actualiza solo los reportes modificados.'}
+              ${State.meta.driveLastSync ? `Última sinc.: ${esc(State.meta.driveLastSync)}` : 'Toca el botón cuando quieras descargar los reportes actualizados desde Drive.'}
             </div>
             <button class="btn btn-pri btn-sm" style="width:100%" onclick="syncFromDrive(false)" ${isDriveSyncing ? 'disabled' : ''}>
               ${isDriveSyncing ? '⏳ Sincronizando desde Drive...' : '☁️ Sincronizar desde Drive'}
@@ -4295,8 +4304,13 @@ async function copyTxt(){
     if (!silent && isSessionValid() && State.tab === 'cargas') {
       renderTabContent();
     }
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 35000) : null;
     try {
-      const res = await fetch(`${DRIVE_SYNC_URL}?token=${encodeURIComponent(DRIVE_SYNC_TOKEN)}`);
+      const res = await fetch(`${DRIVE_SYNC_URL}?token=${encodeURIComponent(DRIVE_SYNC_TOKEN)}`, {
+        signal: controller?.signal,
+        cache: 'no-store',
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (!data || typeof data !== 'object' || !data.archivos) {
@@ -4361,12 +4375,18 @@ async function copyTxt(){
       }
     } catch (e: any) {
       isDriveSyncing = false;
+      const isTimeout = e?.name === 'AbortError';
       if (!silent) {
-        if (isSessionValid() && State.tab === 'cargas') renderTabContent();
         playUploadErrorSound();
-        toast('Error al sincronizar desde Drive: ' + (e?.message || 'sin respuesta'));
+        toast(isTimeout ? 'Tiempo de espera agotado al conectar con Drive. Intenta de nuevo.' : 'Error al sincronizar desde Drive: ' + (e?.message || 'sin respuesta'));
       } else {
-        console.warn('Sincronización automática con Drive omitida:', e);
+        console.warn('Sincronización con Drive omitida:', e);
+      }
+    } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+      isDriveSyncing = false;
+      if (!silent && isSessionValid() && State.tab === 'cargas') {
+        renderTabContent();
       }
     }
   }
@@ -4522,10 +4542,15 @@ async function copyTxt(){
     activeShareState = null;
   }
   function downloadBlob(content: string, mime: string, filename: string) {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([content], {type: mime}));
-    a.download = filename;
-    a.click();
+    void downloadBlobUniversal(new Blob([content], {type: mime}), filename, filename, toast);
+  }
+  function saveWorkbookXlsx(wb: any, filename: string) {
+    if (typeof XLSX === 'undefined') return toast('SheetJS no disponible');
+    const out = XLSX.write(wb, {bookType: 'xlsx', type: 'array'});
+    const blob = new Blob([out], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    void downloadBlobUniversal(blob, filename, filename, toast);
   }
 
   // Exponer API global para los handlers inline del HTML original
@@ -4600,6 +4625,9 @@ async function copyTxt(){
     shareActivePdf,
     shareActivePng,
     shareActiveExcel,
+    downloadActivePdf,
+    downloadActivePng,
+    downloadActiveExcel,
     shareActiveText,
     copyActiveShareText,
     buildPublicOrderDoc,
@@ -4613,7 +4641,4 @@ async function copyTxt(){
   setInterval(applyChristmasMode, 60 * 60 * 1000);
   attachButtonClickSoundListener();
   renderAuthOrApp();
-  if (typeof navigator !== 'undefined' && navigator.onLine) {
-    void syncFromDrive(true);
-  }
 }
