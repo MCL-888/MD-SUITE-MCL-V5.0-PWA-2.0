@@ -1,7 +1,7 @@
 name: Build Android APK
 
 on:
-  workflow_dispatch: # Permite ejecutarlo manualmente cuando quieras un APK nuevo
+  workflow_dispatch:
 
 jobs:
   build-apk:
@@ -24,17 +24,18 @@ jobs:
 
       - name: Instalar dependencias y compilar web
         run: |
-          npm install
-          npm run build
+          npm install --legacy-peer-deps
+          npx vite build --base=./
 
       - name: Instalar Capacitor y crear proyecto Android
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
+          rm -f capacitor.config.json capacitor.config.ts
           npx cap init "MD SUITE MCL" "com.mcl.mdsuite" --web-dir=dist
           npx cap add android
           npx cap sync android
 
-      - name: Generar Keystore temporal y compilar APK
+      - name: Compilar APK
         run: |
           cd android
           chmod +x gradlew
