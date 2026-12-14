@@ -1,7 +1,14 @@
 import {Capacitor} from '@capacitor/core';
 import {Directory, Filesystem} from '@capacitor/filesystem';
 import {Share} from '@capacitor/share';
-import {jsPDF} from 'jspdf';
+
+let xlsxLibCache: any = null;
+export async function loadXlsxLib(): Promise<any> {
+  if (xlsxLibCache) return xlsxLibCache;
+  const mod: any = await import('xlsx');
+  xlsxLibCache = mod && mod.utils ? mod : mod?.default || mod;
+  return xlsxLibCache;
+}
 
 export interface ShareKpi {
   label: string;
@@ -647,7 +654,8 @@ export function renderSharePngDataUrl(doc: ShareDocPayload): {dataUrl: string; f
  * Genera un documento PDF profesional multipágina tamaño Carta (Letter)
  * con encabezado corporativo, tarjetas KPI, tablas autoajustadas y pies de página.
  */
-export function generateSharePdfBlob(doc: ShareDocPayload): {blob: Blob; filename: string} {
+export async function generateSharePdfBlob(doc: ShareDocPayload): Promise<{blob: Blob; filename: string}> {
+  const {jsPDF} = await import('jspdf');
   const pdf = new jsPDF({orientation: 'portrait', unit: 'mm', format: 'letter'});
   const pageW = pdf.internal.pageSize.getWidth(); // 215.9
   const pageH = pdf.internal.pageSize.getHeight(); // 279.4

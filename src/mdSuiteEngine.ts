@@ -4,12 +4,12 @@
 
 import {
   buildFallbackDocFromText,
-  dataUrlToFile,
   dataUrlToFileSync,
   downloadBlobUniversal,
   formatShortDateEs,
   generateShareExcelBlob,
   generateSharePdfBlob,
+  loadXlsxLib,
   renderSharePngDataUrl,
   shareFileWithFallback,
   shareTextWithFallback,
@@ -24,8 +24,6 @@ import {
   setSoundPrefs,
   type SoundPrefs,
 } from './soundEffects';
-
-declare const XLSX: any;
 
 let initialized = false;
 
@@ -309,19 +307,19 @@ export function initMdSuite() {
     if (compDmy) return `${compDmy[1]}/${compDmy[2]}/${compDmy[3]}`;
     return '';
   }
-  function extractVentasReportDate(wb: any, depSheetName: string, hIdx: number, fileName: string): string {
+  function extractVentasReportDate(wb: any, depSheetName: string, hIdx: number, fileName: string, xlsxLib?: any): string {
     const candidates: {dmy: string; score: number}[] = [];
     const sheetOrder = [depSheetName, ...wb.SheetNames.filter((n: string) => n !== depSheetName)];
     sheetOrder.forEach((sName: string, sIdx: number) => {
       const ws = wb.Sheets[sName];
-      if (!ws || !ws['!ref'] || typeof XLSX === 'undefined') return;
-      const range = XLSX.utils.decode_range(ws['!ref']);
+      if (!ws || !ws['!ref'] || !xlsxLib?.utils) return;
+      const range = xlsxLib.utils.decode_range(ws['!ref']);
       const maxR = sIdx === 0 ? Math.min(range.e.r, Math.max(hIdx + 1, 6)) : Math.min(range.e.r, 6);
       const maxC = Math.min(range.e.c, 35);
       for (let r = range.s.r; r <= maxR; r++) {
         let rowHasKw = false;
         for (let c = range.s.c; c <= maxC; c++) {
-          const cell = ws[XLSX.utils.encode_cell({r, c})];
+          const cell = ws[xlsxLib.utils.encode_cell({r, c})];
           if (!cell) continue;
           const rawTxt = String(cell.w ?? cell.v ?? '');
           if (/(fecha|reporte|corte|avance|dia|día|periodo|al\s+\d)/i.test(rawTxt)) {
@@ -329,7 +327,7 @@ export function initMdSuite() {
           }
         }
         for (let c = range.s.c; c <= maxC; c++) {
-          const cell = ws[XLSX.utils.encode_cell({r, c})];
+          const cell = ws[xlsxLib.utils.encode_cell({r, c})];
           if (!cell) continue;
           let dmy = '';
           const wStr = String(cell.w ?? '').trim();
@@ -555,8 +553,23 @@ export function initMdSuite() {
     State.envDate = todayISO();
     State.envMonth = currentYM();
   }
-  function saveKey(lsKey: string, val: any) {
-    localStorage.setItem(lsKey, JSON.stringify(val));
+  function saveKey(lsKey: string, val: any): boolean {
+    try {
+      localStorage.setItem(lsKey, JSON.stringify(val));
+      return true;
+    } catch (err: any) {
+      const isQuota =
+        err?.name === 'QuotaExceededError' ||
+        err?.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+        err?.code === 22 ||
+        err?.code === 1014;
+      toast(
+        isQuota
+          ? 'Almacenamiento local lleno. Depura reportes anteriores en Cargas para liberar espacio.'
+          : 'No se pudo guardar localmente en este dispositivo.',
+      );
+      return false;
+    }
   }
 
   // ---------- Tema Claro / Oscuro / Auto ----------
@@ -603,7 +616,9 @@ export function initMdSuite() {
   }
   function setThemeMode(mode: string) {
     State.themeMode = mode;
-    localStorage.setItem(LS_KEYS.THEME, mode);
+    try {
+      localStorage.setItem(LS_KEYS.THEME, mode);
+    } catch {}
     applyTheme();
     toast('Tema cambiado a ' + (mode === 'AUTO' ? 'Auto' : mode === 'DARK' ? 'Oscuro' : 'Claro'));
   }
@@ -682,7 +697,7 @@ export function initMdSuite() {
     excelFilename?: string;
   } | null = null;
 
-  function shareViaSystemMenu(text: string, title = 'Refacciones MD', customDoc?: ShareDocPayload) {
+  async function shareViaSystemMenu(text: string, title = 'Refacciones MD', customDoc?: ShareDocPayload) {
     const doc: ShareDocPayload = customDoc
       ? {
           ...customDoc,
@@ -703,11 +718,23 @@ export function initMdSuite() {
       } catch (_) {}
     }
 
-    const png = renderSharePngDataUrl(doc);
-    const pngBlob = dataUrlToFileSync(png.dataUrl, png.filename, 'image/png');
-    const pdf = generateSharePdfBlob(doc);
+    let png: {dataUrl: string; filename: string};
+    let pngBlob: File;
+    let pdf: {blob: Blob; filename: string};
+    let excelRes: {blob: Blob; filename: string} | null = null;
+    try {
+      png = renderSharePngDataUrl(doc);
+      pngBlob = dataUrlToFileSync(png.dataUrl, png.filename, 'image/png');
+      pdf = await generateSharePdfBlob(doc);
+      if (doc.excelSheets?.length) {
+        const xlsxLib = await loadXlsxLib();
+        excelRes = generateShareExcelBlob(doc, xlsxLib);
+      }
+    } catch (err: any) {
+      toast(`No se pudo preparar el documento: ${err?.message || 'intenta de nuevo'}`);
+      return;
+    }
     const pdfUrl = URL.createObjectURL(pdf.blob);
-    const excelRes = doc.excelSheets?.length && typeof XLSX !== 'undefined' ? generateShareExcelBlob(doc, XLSX) : null;
     const excelUrl = excelRes ? URL.createObjectURL(excelRes.blob) : undefined;
 
     activeShareState = {
@@ -953,6 +980,9 @@ export function initMdSuite() {
     }
     const ok = await verifyPinSecure(pin, State.auth.pinHash);
     if (!ok) return toast('PIN incorrecto');
+    if (String(State.auth.pinHash || '').startsWith('COMPAT$')) {
+      State.auth.pinHash = await hashPinSecure(pin);
+    }
     State.auth.loggedIn = true;
     State.auth.isDemo = false;
     State.auth.demoExpiresAt = 0;
@@ -1061,7 +1091,9 @@ export function initMdSuite() {
     const m = username.match(/^MDUS-(\d+)$/);
     if (m) {
       State.mdusSeq = Math.max(State.mdusSeq, parseInt(m[1], 10) + 1);
-      localStorage.setItem(LS_KEYS.MDUS_SEQ, String(State.mdusSeq));
+      try {
+        localStorage.setItem(LS_KEYS.MDUS_SEQ, String(State.mdusSeq));
+      } catch {}
     }
     saveKey(LS_KEYS.AUTH, State.auth);
     renderAuthOrApp();
@@ -1498,9 +1530,9 @@ export function initMdSuite() {
       </div>
       <div class="grid-2" style="margin-top:10px">
         <button class="btn btn-sec btn-sm" onclick="copyText(window['_exMsg_${idx}'],'Texto copiado')">📋 Copiar p/ Cliente</button>
-        <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(window['_exMsg_${idx}'],'Consulta · ${esc(it.code)}',window['_exDoc_${idx}'])">📤 Compartir Cliente</button>
+        <button class="btn btn-green btn-sm" data-code="${esc(it.code)}" onclick="shareViaSystemMenu(window['_exMsg_${idx}'],'Consulta · '+this.dataset.code,window['_exDoc_${idx}'])">📤 Compartir Cliente</button>
       </div>
-      <button class="btn ${inList ? 'btn-sec' : 'btn-pri'} btn-sm" style="width:100%;margin-top:6px" onclick="toggleExSingleListItem('${esc(it.code)}')">
+      <button class="btn ${inList ? 'btn-sec' : 'btn-pri'} btn-sm" style="width:100%;margin-top:6px" data-code="${esc(it.code)}" onclick="toggleExSingleListItem(this.dataset.code)">
         ${inList ? '✓ En listado de consulta (Quitar)' : '+ Agregar a listado de consulta'}
       </button>
     </div>`;
@@ -1595,7 +1627,7 @@ export function initMdSuite() {
           <div style="font-weight:700;font-size:13px;margin-top:2px">${esc(x.it.description)}</div>
           <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Unit s/IVA: ${money(x.descP)} · <b>c/IVA: ${money(x.ivaP)}</b></div>
         </div>
-        <button type="button" class="btn btn-sec btn-sm" style="flex-shrink:0;min-height:32px;padding:4px 9px" onclick="removeExSingleListItem('${esc(x.it.code)}')" title="Quitar código">✕</button>
+        <button type="button" class="btn btn-sec btn-sm" style="flex-shrink:0;min-height:32px;padding:4px 9px" data-code="${esc(x.it.code)}" onclick="removeExSingleListItem(this.dataset.code)" title="Quitar código">✕</button>
       </div>`,
         )
         .join('')}
@@ -1717,7 +1749,7 @@ export function initMdSuite() {
       <div style="font-size:12.5px;color:var(--muted)">Estatus: <b>${esc(av.shareStatus)}</b></div>
       <div class="grid-2" style="margin-top:10px">
         <button type="button" class="btn btn-sec btn-sm" onclick="copyText(window._exExpMsg,'Consulta copiada')">📋 Copiar</button>
-        <button type="button" class="btn btn-green btn-sm" onclick="shareViaSystemMenu(window._exExpMsg,'Consulta Express · ${esc(it.code)}',window._exExpDoc)">📤 Compartir</button>
+        <button type="button" class="btn btn-green btn-sm" data-code="${esc(it.code)}" onclick="shareViaSystemMenu(window._exExpMsg,'Consulta Express · '+this.dataset.code,window._exExpDoc)">📤 Compartir</button>
       </div>
       ${suggestionsHtml}
     </div>`;
@@ -2589,7 +2621,7 @@ async function copyTxt(){
           <div><label class="field-lbl">Fin</label><input class="inp" type="date" value="${esc(State.cobEnd)}" onchange="State.cobEnd=this.value"/></div>
         </div>
         <button class="btn btn-sec btn-sm" style="width:100%;margin-bottom:6px" onclick="addCobDays()">+ Agregar Día / Rango (máx. 6)</button>
-        <div class="chip-scroll">${State.cobDays.map((d: string) => `<button class="chip active" onclick="State.cobDays=State.cobDays.filter(x=>x!=='${d}');renderTabContent()">${formatDMY(d)} ✕</button>`).join('')}</div>
+        <div class="chip-scroll">${State.cobDays.map((d: string) => `<button class="chip active" data-day="${esc(d)}" onclick="State.cobDays=State.cobDays.filter(x=>x!==this.dataset.day);renderTabContent()">${formatDMY(d)} ✕</button>`).join('')}</div>
       `
             : `<div style="margin-bottom:8px"><label class="field-lbl">Mes (YYYY-MM)</label><input class="inp" type="month" value="${esc(State.cobMonth)}" onchange="State.cobMonth=this.value"/></div>`;
 
@@ -2608,7 +2640,7 @@ async function copyTxt(){
             <button class="btn btn-sec btn-sm" onclick="exportCobConcentradoXlsx()">⬇️ Concentrado .xlsx</button>
             <button class="btn btn-pri btn-sm" onclick="addCobExtraSheet()">+ Hoja Nueva</button>
           </div>
-          ${State.cobExtraSheets.length ? `<div class="chip-scroll">${State.cobExtraSheets.map((s: any, i: number) => `<button class="chip active" onclick="State.cobExtraSheets.splice(${i},1);renderTabContent()">${esc(s.tabName)} ✕</button>`).join('')}</div>` : ''}
+          ${State.cobExtraSheets.length ? `<div class="chip-scroll">${State.cobExtraSheets.map((s: any, i: number) => `<button class="chip active" data-idx="${i}" onclick="State.cobExtraSheets.splice(Number(this.dataset.idx),1);renderTabContent()">${esc(s.tabName)} ✕</button>`).join('')}</div>` : ''}
           <div class="grid-2" style="margin-bottom:10px">
             <button class="btn btn-pri btn-sm" onclick="openCobMailTableModal(-1)">📊 Tabla p/ Correo</button>
             <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(State.cobRes.allWaText,'Documentos por cobrar',State.cobRes.allDoc)">📤 Compartir Listado</button>
@@ -2633,7 +2665,7 @@ async function copyTxt(){
               .join('')}
             <div class="grid-2" style="margin-top:10px">
               <button class="btn btn-sec btn-sm" onclick="openCobMailTableModal(${gi})">📊 Tabla</button>
-              <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(State.cobRes.grouped[${gi}].waText,'Cobranza · ${esc(g.code)}',State.cobRes.grouped[${gi}].doc)">📤 Compartir</button>
+              <button class="btn btn-green btn-sm" data-code="${esc(g.code)}" onclick="shareViaSystemMenu(State.cobRes.grouped[${gi}].waText,'Cobranza · '+this.dataset.code,State.cobRes.grouped[${gi}].doc)">📤 Compartir</button>
             </div>
           </div>`,
             )
@@ -2816,11 +2848,12 @@ async function copyTxt(){
     toast(`Agregado en hoja nueva: "${tabName}"`);
     renderTabContent();
   }
-  function exportCobConcentradoXlsx() {
-    if (typeof XLSX === 'undefined') return toast('SheetJS no disponible (sin conexión para cargar CDN)');
+  async function exportCobConcentradoXlsx() {
     const base = State.cobRes && State.cobRes.allFiltered.length ? State.cobRes.allFiltered : State.receivables;
     if (!base.length) return toast('Sin documentos para exportar');
-    const wb = XLSX.utils.book_new();
+    const xlsxLib = await loadXlsxLib().catch(() => null);
+    if (!xlsxLib) return toast('No se pudo cargar el módulo Excel');
+    const wb = xlsxLib.utils.book_new();
     const toAoA = (rows: any[], title: string) => {
       const aoa: any[][] = [[title], [], ['Código de cliente', 'Nombre del cliente', 'Serie', 'Nº documento', 'Fecha de documento', 'Fecha de vencimiento', 'Importe', 'Referencia', 'Clase de documento', 'Asesor', 'Proforma']];
       let gt = 0;
@@ -2832,9 +2865,9 @@ async function copyTxt(){
       aoa.push([], [`Generado: ${nowStamp()} · Usuario: ${activeUserSignature()}`]);
       return aoa;
     };
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(toAoA(base, 'Concentrado Por Cobrar')), 'Concentrado');
-    State.cobExtraSheets.forEach((s: any) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(toAoA(s.rows, s.tabName)), s.tabName));
-    saveWorkbookXlsx(wb, `${buildDocFilename('COB', 'GENERAL')}.xlsx`);
+    xlsxLib.utils.book_append_sheet(wb, xlsxLib.utils.aoa_to_sheet(toAoA(base, 'Concentrado Por Cobrar')), 'Concentrado');
+    State.cobExtraSheets.forEach((s: any) => xlsxLib.utils.book_append_sheet(wb, xlsxLib.utils.aoa_to_sheet(toAoA(s.rows, s.tabName)), s.tabName));
+    await saveWorkbookXlsx(wb, `${buildDocFilename('COB', 'GENERAL')}.xlsx`, xlsxLib);
   }
   function openCobMailTableModal(grpIdx: number) {
     const rows = grpIdx === -1 ? State.cobRes.allFiltered : State.cobRes.grouped[grpIdx].docs;
@@ -2889,11 +2922,13 @@ async function copyTxt(){
     } catch (_) {}
     copyText(plain, 'Tabla copiada al portapapeles');
   }
-  function exportMailTableXlsx() {
-    if (!State.mailRes || typeof XLSX === 'undefined') return toast('Genera la tabla primero');
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([State.mailRes.hdrs, ...State.mailRes.rows]), 'TablaCorreo');
-    saveWorkbookXlsx(wb, `${buildDocFilename('COB', 'CORREO')}.xlsx`);
+  async function exportMailTableXlsx() {
+    if (!State.mailRes) return toast('Genera la tabla primero');
+    const xlsxLib = await loadXlsxLib().catch(() => null);
+    if (!xlsxLib) return toast('No se pudo cargar el módulo Excel');
+    const wb = xlsxLib.utils.book_new();
+    xlsxLib.utils.book_append_sheet(wb, xlsxLib.utils.aoa_to_sheet([State.mailRes.hdrs, ...State.mailRes.rows]), 'TablaCorreo');
+    await saveWorkbookXlsx(wb, `${buildDocFilename('COB', 'CORREO')}.xlsx`, xlsxLib);
   }
 
   /* ============================================================================
@@ -2931,7 +2966,7 @@ async function copyTxt(){
           .join('')}
         <div class="grid-2" style="margin-top:10px">
           <button class="btn btn-sec btn-sm" onclick="copyText(State.envGroups[${gi}].waText,'Guía copiada')">📋 Copiar</button>
-          <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(State.envGroups[${gi}].waText,'Guía · ${esc(g.clientCode)}',State.envGroups[${gi}].doc)">📤 Compartir</button>
+          <button class="btn btn-green btn-sm" data-code="${esc(g.clientCode)}" onclick="shareViaSystemMenu(State.envGroups[${gi}].waText,'Guía · '+this.dataset.code,State.envGroups[${gi}].doc)">📤 Compartir</button>
         </div>
       </div>`,
             )
@@ -3279,13 +3314,13 @@ async function copyTxt(){
           ${
             g.branches.length > 1
               ? `<div class="grid-3">
-                  <button class="btn btn-sec btn-sm" onclick="toggleVenExp('${esc(g.clientCode)}')">${exp ? 'Ocultar' : 'Ver'} Suc. (${g.branches.length})</button>
+                  <button class="btn btn-sec btn-sm" data-code="${esc(g.clientCode)}" onclick="toggleVenExp(this.dataset.code)">${exp ? 'Ocultar' : 'Ver'} Suc. (${g.branches.length})</button>
                   <button class="btn btn-pri btn-sm" onclick="exportClientVentasXlsx(${gi})">⬇️ Excel</button>
-                  <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(window['_venWa_${gi}'],'Ventas · ${esc(g.clientCode)}',window['_venDoc_${gi}'])">📤 Compartir</button>
+                  <button class="btn btn-green btn-sm" data-code="${esc(g.clientCode)}" onclick="shareViaSystemMenu(window['_venWa_${gi}'],'Ventas · '+this.dataset.code,window['_venDoc_${gi}'])">📤 Compartir</button>
                 </div>`
               : `<div class="grid-2">
                   <button class="btn btn-pri btn-sm" onclick="exportClientVentasXlsx(${gi})">⬇️ Excel</button>
-                  <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(window['_venWa_${gi}'],'Ventas · ${esc(g.clientCode)}',window['_venDoc_${gi}'])">📤 Compartir</button>
+                  <button class="btn btn-green btn-sm" data-code="${esc(g.clientCode)}" onclick="shareViaSystemMenu(window['_venWa_${gi}'],'Ventas · '+this.dataset.code,window['_venDoc_${gi}'])">📤 Compartir</button>
                 </div>`
           }
           ${
@@ -3543,11 +3578,12 @@ async function copyTxt(){
     else State.venExpanded.add(code);
     updateVentasResultsOnly();
   }
-  function exportVentasXlsx() {
-    if (typeof XLSX === 'undefined') return toast('SheetJS no disponible');
+  async function exportVentasXlsx() {
+    const xlsxLib = await loadXlsxLib().catch(() => null);
+    if (!xlsxLib) return toast('No se pudo cargar el módulo Excel');
     const repDate = getVentasReportDate();
     const g = computeVentasGroups();
-    const wb = XLSX.utils.book_new();
+    const wb = xlsxLib.utils.book_new();
     const res = [
       ['Reporte de Avance de Ventas', `Fecha del reporte: ${repDate}`],
       [],
@@ -3572,7 +3608,7 @@ async function copyTxt(){
         x.rLub, x.oLub, pctInt(x.rLub, x.oLub) + '%',
       ]),
     ];
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(res), 'Resumen_Clientes');
+    xlsxLib.utils.book_append_sheet(wb, xlsxLib.utils.aoa_to_sheet(res), 'Resumen_Clientes');
 
     const brRows: any[][] = [
       ['Reporte de Avance de Ventas · Detalle por Sucursal', `Fecha del reporte: ${repDate}`],
@@ -3602,16 +3638,17 @@ async function copyTxt(){
         ]);
       });
     });
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(brRows), 'Detalle_Sucursales');
-    saveWorkbookXlsx(wb, `${buildDocFilename('AVA', 'GENERAL', repDate)}.xlsx`);
+    xlsxLib.utils.book_append_sheet(wb, xlsxLib.utils.aoa_to_sheet(brRows), 'Detalle_Sucursales');
+    await saveWorkbookXlsx(wb, `${buildDocFilename('AVA', 'GENERAL', repDate)}.xlsx`, xlsxLib);
   }
-  function exportClientVentasXlsx(gi: number) {
-    if (typeof XLSX === 'undefined') return toast('SheetJS no disponible');
+  async function exportClientVentasXlsx(gi: number) {
     const groups = (window as any)._venGroupsCache || computeVentasGroups();
     const x = groups[gi];
     if (!x) return toast('Cliente no encontrado');
+    const xlsxLib = await loadXlsxLib().catch(() => null);
+    if (!xlsxLib) return toast('No se pudo cargar el módulo Excel');
     const repDate = getVentasReportDate();
-    const wb = XLSX.utils.book_new();
+    const wb = xlsxLib.utils.book_new();
     const cats = [
       ['Refacciones', x.rRef, x.oRef],
       ['Mantenimiento', x.rMan, x.oMan],
@@ -3626,7 +3663,7 @@ async function copyTxt(){
       ...cats.map(([n, r, o]) => [n, r, o, pctInt(r, o) + '%', Math.max(0, o - r)]),
       ['TOTAL', x.rTot, x.oTot, pctInt(x.rTot, x.oTot) + '%', Math.max(0, x.oTot - x.rTot)],
     ];
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sheet1), 'Resumen_Categorias');
+    xlsxLib.utils.book_append_sheet(wb, xlsxLib.utils.aoa_to_sheet(sheet1), 'Resumen_Categorias');
     if (x.branches.length) {
       const sheet2 = [
         ['Reporte de Avance de Ventas · Sucursales', `Fecha del reporte: ${repDate}`],
@@ -3646,18 +3683,19 @@ async function copyTxt(){
           b.rLub, b.oLub, pctInt(b.rLub, b.oLub) + '%',
         ]),
       ];
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sheet2), 'Sucursales');
+      xlsxLib.utils.book_append_sheet(wb, xlsxLib.utils.aoa_to_sheet(sheet2), 'Sucursales');
     }
-    saveWorkbookXlsx(wb, `${buildDocFilename('AVA', x.clientCode, repDate)}.xlsx`);
+    await saveWorkbookXlsx(wb, `${buildDocFilename('AVA', x.clientCode, repDate)}.xlsx`, xlsxLib);
   }
-  function exportBranchVentasXlsx(gi: number, bi: number) {
-    if (typeof XLSX === 'undefined') return toast('SheetJS no disponible');
+  async function exportBranchVentasXlsx(gi: number, bi: number) {
     const groups = (window as any)._venGroupsCache || computeVentasGroups();
     const x = groups[gi];
     const b = x?.branches?.[bi];
     if (!x || !b) return toast('Sucursal no encontrada');
+    const xlsxLib = await loadXlsxLib().catch(() => null);
+    if (!xlsxLib) return toast('No se pudo cargar el módulo Excel');
     const repDate = getVentasReportDate();
-    const wb = XLSX.utils.book_new();
+    const wb = xlsxLib.utils.book_new();
     const cats = [
       ['Refacciones', b.rRef, b.oRef],
       ['Mantenimiento', b.rMan, b.oMan],
@@ -3673,8 +3711,8 @@ async function copyTxt(){
       ...cats.map(([n, r, o]) => [n, r, o, pctInt(r, o) + '%', Math.max(0, o - r)]),
       ['TOTAL SUCURSAL', b.rTot, b.oTot, pctInt(b.rTot, b.oTot) + '%', Math.max(0, b.oTot - b.rTot)],
     ];
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Avance_Sucursal');
-    saveWorkbookXlsx(wb, `${buildDocFilename('AVA', `${x.clientCode}_${b.branch}`, repDate)}.xlsx`);
+    xlsxLib.utils.book_append_sheet(wb, xlsxLib.utils.aoa_to_sheet(rows), 'Avance_Sucursal');
+    await saveWorkbookXlsx(wb, `${buildDocFilename('AVA', `${x.clientCode}_${b.branch}`, repDate)}.xlsx`, xlsxLib);
   }
   function computeDesgloseGroups() {
     const map = new Map<string, any[]>();
@@ -3696,18 +3734,19 @@ async function copyTxt(){
       .filter((g) => State.dgCat === 'ALL' || (State.dgCat === 'BGP2W' ? g.bgp2w : State.dgCat === 'BGP3W' ? g.bgp3w : State.dgCat === 'ADVANCE' ? g.advance : g.bgo) > 0.001)
       .sort((a, b) => (State.dgDesc ? b.total - a.total : a.total - b.total));
   }
-  function exportDesgloseXlsx() {
-    if (typeof XLSX === 'undefined') return toast('SheetJS no disponible');
+  async function exportDesgloseXlsx() {
+    const xlsxLib = await loadXlsxLib().catch(() => null);
+    if (!xlsxLib) return toast('No se pudo cargar el módulo Excel');
     const repDate = getVentasReportDate();
-    const wb = XLSX.utils.book_new();
+    const wb = xlsxLib.utils.book_new();
     const rows = [
       ['Reporte de Avance de Ventas · Desglose BGP / BGO', `Fecha del reporte: ${repDate}`],
       [],
       ['Código', 'Cliente', 'Estado', 'BGP 2W', 'BGP 3W', 'ADVANCE', 'BGO', 'Total'],
       ...computeDesgloseGroups().map((g) => [g.clientCode, g.clientName, g.state, g.bgp2w, g.bgp3w, g.advance, g.bgo, g.total]),
     ];
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Desglose_BGP_BGO');
-    saveWorkbookXlsx(wb, `${buildDocFilename('AVA', 'BGP_BGO', repDate)}.xlsx`);
+    xlsxLib.utils.book_append_sheet(wb, xlsxLib.utils.aoa_to_sheet(rows), 'Desglose_BGP_BGO');
+    await saveWorkbookXlsx(wb, `${buildDocFilename('AVA', 'BGP_BGO', repDate)}.xlsx`, xlsxLib);
   }
 
   /* ============================================================================
@@ -3825,8 +3864,8 @@ async function copyTxt(){
             .map(([k, l]) => `<button class="chip ${State.cliMode === k ? 'active' : ''}" onclick="State.cliMode=State.cliMode==='${k}'?'NONE':'${k}';renderTabContent()">${l}</button>`)
             .join('')}
         </div>
-        ${State.cliMode === 'TYPE' ? `<div class="chip-scroll">${types.map((t) => `<button class="chip ${State.cliType === t ? 'active' : ''}" onclick="State.cliType='${esc(t)}';renderTabContent()">${t === 'ALL' ? 'Todos' : esc(t)}</button>`).join('')}</div>` : ''}
-        ${State.cliMode === 'GEO' ? `<div class="chip-scroll">${states.map((s) => `<button class="chip ${State.cliState === s ? 'active' : ''}" onclick="State.cliState='${esc(s)}';renderTabContent()">${s === 'ALL' ? 'Todos' : esc(s)}</button>`).join('')}</div>` : ''}
+        ${State.cliMode === 'TYPE' ? `<div class="chip-scroll">${types.map((t) => `<button class="chip ${State.cliType === t ? 'active' : ''}" data-type="${esc(t)}" onclick="State.cliType=this.dataset.type;renderTabContent()">${t === 'ALL' ? 'Todos' : esc(t)}</button>`).join('')}</div>` : ''}
+        ${State.cliMode === 'GEO' ? `<div class="chip-scroll">${states.map((s) => `<button class="chip ${State.cliState === s ? 'active' : ''}" data-state="${esc(s)}" onclick="State.cliState=this.dataset.state;renderTabContent()">${s === 'ALL' ? 'Todos' : esc(s)}</button>`).join('')}</div>` : ''}
         ${
           State.cliMode === 'LEVELS'
             ? `<div class="chip-scroll">${[
@@ -3881,7 +3920,7 @@ async function copyTxt(){
         <textarea id="bulkCliArea" class="txa mono" style="min-height:130px;margin-bottom:8px">${esc(bulk)}</textarea>
         <div class="grid-2">
           <button class="btn btn-pri btn-sm" onclick="saveBulkClients()">💾 Guardar y Ordenar</button>
-          <button class="btn btn-sec btn-sm" onclick="restoreDefault63Clients()">↺ Restaurar 3</button>
+          <button class="btn btn-sec btn-sm" onclick="restoreDefaultClients()">↺ Restaurar 3</button>
         </div>
       </div>
 
@@ -3975,7 +4014,7 @@ async function copyTxt(){
     renderTabContent();
     toast(`Cartera guardada: ${State.clients.length} clientes`);
   }
-  function restoreDefault63Clients() {
+  function restoreDefaultClients() {
     State.clients = [...DEFAULT_CLIENTS];
     State.meta.cliUpdated = 'Precargada (3 clientes de ejemplo)';
     saveKey(LS_KEYS.CLIENTS, State.clients);
@@ -4046,7 +4085,9 @@ async function copyTxt(){
     State.meta.venReportDate = '';
     State.meta.driveLastSync = '';
     [LS_KEYS.INVENTORY, LS_KEYS.RECEIVABLES, LS_KEYS.SHIPMENTS, LS_KEYS.SALES, LS_KEYS.DESGLOSE].forEach((k) => saveKey(k, []));
-    localStorage.removeItem(LS_KEYS.DRIVE_MODS);
+    try {
+      localStorage.removeItem(LS_KEYS.DRIVE_MODS);
+    } catch {}
     saveKey(LS_KEYS.META, State.meta);
     closeModal();
     renderTabContent();
@@ -4056,19 +4097,20 @@ async function copyTxt(){
   // ---------- Procesamiento de Excel / CSV con SheetJS ----------
   async function handleExcelUpload(target: string, file: File | undefined, opts?: {quiet?: boolean}): Promise<boolean> {
     if (!file) return false;
-    if (typeof XLSX === 'undefined') {
-      if (!opts?.quiet) toast('No se pudo cargar SheetJS (verifica conexión al abrir la PWA)');
+    const xlsxLib = await loadXlsxLib().catch(() => null);
+    if (!xlsxLib) {
+      if (!opts?.quiet) toast('No se pudo cargar el módulo Excel local');
       return false;
     }
     try {
       const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, {type: 'array'});
+      const wb = xlsxLib.read(buf, {type: 'array'});
       const cMap = new Map<string, string>(State.clients.map((c: any) => [c.code.toUpperCase(), c.name]));
       const stamp = nowStamp();
 
       if (target === 'ex') {
         const ws = wb.Sheets[wb.SheetNames[0]];
-        const objs = XLSX.utils.sheet_to_json(ws, {defval: ''});
+        const objs = xlsxLib.utils.sheet_to_json(ws, {defval: ''});
         const rows = objs
           .map((r: any) => {
             const code = String(r['Número de artículo'] || r['Numero de articulo'] || r['Codigo'] || r['CODIGO'] || Object.values(r)[0] || '').trim().toUpperCase();
@@ -4087,7 +4129,7 @@ async function copyTxt(){
         if (!opts?.quiet) toast(`Existencias actualizadas: ${rows.length} artículos`);
       } else if (target === 'cob') {
         const sName = wb.SheetNames.find((n: string) => norm(n).includes('partidas')) || wb.SheetNames.find((n: string) => norm(n).includes('documentos')) || wb.SheetNames[0];
-        const objs = XLSX.utils.sheet_to_json(wb.Sheets[sName], {defval: ''});
+        const objs = xlsxLib.utils.sheet_to_json(wb.Sheets[sName], {defval: ''});
         const extraCols = parseExtraList(State.meta.extraCob);
         const rows: any[] = [];
         for (const r of objs) {
@@ -4122,7 +4164,7 @@ async function copyTxt(){
         const rows: any[] = [];
         const extraCols = parseExtraList(State.meta.extraEnv);
         if (wb.Sheets['ESTRELLA']) {
-          XLSX.utils.sheet_to_json(wb.Sheets['ESTRELLA'], {range: 1, defval: ''}).forEach((r: any) => {
+          xlsxLib.utils.sheet_to_json(wb.Sheets['ESTRELLA'], {range: 1, defval: ''}).forEach((r: any) => {
             const cli = String(r['CODIGO DE CLIENTE '] || r['CODIGO DE CLIENTE'] || '').trim().toUpperCase();
             const guide = String(r['Guía'] || r['Guia'] || '').trim();
             if (cMap.has(cli) && guide) {
@@ -4143,7 +4185,7 @@ async function copyTxt(){
           });
         }
         if (wb.Sheets['ETAFETA']) {
-          const m = XLSX.utils.sheet_to_json(wb.Sheets['ETAFETA'], {header: 1, defval: ''});
+          const m = xlsxLib.utils.sheet_to_json(wb.Sheets['ETAFETA'], {header: 1, defval: ''});
           for (let i = 1; i < m.length; i++) {
             const r = m[i];
             const col33 = String(r[33] || '').trim().toUpperCase();
@@ -4169,7 +4211,7 @@ async function copyTxt(){
           }
         }
         if (wb.Sheets['PAQUETE EXPRESS']) {
-          XLSX.utils.sheet_to_json(wb.Sheets['PAQUETE EXPRESS'], {defval: ''}).forEach((r: any) => {
+          xlsxLib.utils.sheet_to_json(wb.Sheets['PAQUETE EXPRESS'], {defval: ''}).forEach((r: any) => {
             const cli = String(r['ID CLIENTE'] || '').trim().toUpperCase();
             const guide = String(r['Guía'] || r['Guia'] || '').trim();
             if (cMap.has(cli) && guide) {
@@ -4198,7 +4240,7 @@ async function copyTxt(){
         if (!opts?.quiet) toast(`Cargadas ${rows.length} guías de envío`);
       } else if (target === 'ven') {
         const depName = wb.SheetNames.find((n: string) => norm(n).includes('dep')) || wb.SheetNames[0];
-        const matrix = XLSX.utils.sheet_to_json(wb.Sheets[depName], {header: 1, defval: ''});
+        const matrix = xlsxLib.utils.sheet_to_json(wb.Sheets[depName], {header: 1, defval: ''});
         let hIdx = matrix.findIndex((r: any[]) => r.some((c) => String(c).trim().toUpperCase() === 'CLIENT_#'));
         if (hIdx === -1) hIdx = Math.min(2, Math.max(0, matrix.length - 1));
         const hdr = matrix[hIdx] || [];
@@ -4229,7 +4271,7 @@ async function copyTxt(){
             extraCols: {},
           });
         }
-        const reportDate = extractVentasReportDate(wb, depName, hIdx, file.name);
+        const reportDate = extractVentasReportDate(wb, depName, hIdx, file.name, xlsxLib);
         State.sales = rows;
         State.desglose = buildDesgloseFallback(rows, State.clients);
         State.meta.venReportDate = reportDate;
@@ -4462,7 +4504,7 @@ async function copyTxt(){
         <div class="sec-head"><b class="head-font">GENERADOR DE LLAVES (ADMIN)</b><span class="badge b-warn">PIN Admin</span></div>
         <div id="adminLockBox" class="row-gap">
           <input id="adminPinIn" class="inp" type="password" inputmode="numeric" maxlength="8" placeholder="PIN Administrador"/>
-          <button class="btn btn-pri btn-sm" style="flex:0 0 auto" onclick="unlockAdminKeyGen('${nextMdus}')">🔑 Abrir</button>
+          <button class="btn btn-pri btn-sm" style="flex:0 0 auto" onclick="unlockAdminKeyGen()">🔑 Abrir</button>
         </div>
         <div id="adminKeyGenBox" class="hidden">
           <input id="genName" class="inp" placeholder="Nombre completo" style="margin-bottom:6px"/>
@@ -4493,7 +4535,9 @@ async function copyTxt(){
     const m = u.match(/^MDUS-(\d+)$/);
     if (m) {
       State.mdusSeq = Math.max(State.mdusSeq, parseInt(m[1], 10) + 1);
-      localStorage.setItem(LS_KEYS.MDUS_SEQ, String(State.mdusSeq));
+      try {
+        localStorage.setItem(LS_KEYS.MDUS_SEQ, String(State.mdusSeq));
+      } catch {}
     }
     const msg = `*Llave de Activación · Refacciones MD*\nUsuario: *${u}*\nNombre: ${n}\nCorreo: ${e}\nLlave de Activación: *${key}*`;
     (window as any)._genMsg = msg;
@@ -4517,7 +4561,7 @@ async function copyTxt(){
       box.innerHTML = `<div style="font-size:12px;color:var(--muted)">Llave generada para ${esc(u)}:</div>
         <div class="mono" style="font-size:20px;font-weight:800;color:var(--primary);margin:4px 0 8px 0">${esc(key)}</div>
         <div class="grid-2"><button class="btn btn-sec btn-sm" onclick="copyText(window._genMsg,'Llave copiada')">📋 Copiar</button>
-        <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(window._genMsg,'Llave · ${esc(u)}',window._genDoc)">📤 Compartir</button></div>`;
+        <button class="btn btn-green btn-sm" data-user="${esc(u)}" onclick="shareViaSystemMenu(window._genMsg,'Llave · '+this.dataset.user,window._genDoc)">📤 Compartir</button></div>`;
     }
   }
 
@@ -4544,13 +4588,14 @@ async function copyTxt(){
   function downloadBlob(content: string, mime: string, filename: string) {
     void downloadBlobUniversal(new Blob([content], {type: mime}), filename, filename, toast);
   }
-  function saveWorkbookXlsx(wb: any, filename: string) {
-    if (typeof XLSX === 'undefined') return toast('SheetJS no disponible');
-    const out = XLSX.write(wb, {bookType: 'xlsx', type: 'array'});
+  async function saveWorkbookXlsx(wb: any, filename: string, xlsxLibArg?: any) {
+    const xlsxLib = xlsxLibArg || (await loadXlsxLib().catch(() => null));
+    if (!xlsxLib) return toast('No se pudo cargar el módulo Excel');
+    const out = xlsxLib.write(wb, {bookType: 'xlsx', type: 'array'});
     const blob = new Blob([out], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
-    void downloadBlobUniversal(blob, filename, filename, toast);
+    await downloadBlobUniversal(blob, filename, filename, toast);
   }
 
   // Exponer API global para los handlers inline del HTML original
@@ -4609,7 +4654,7 @@ async function copyTxt(){
     exportDesgloseXlsx,
     appendQuickClient,
     saveBulkClients,
-    restoreDefault63Clients,
+    restoreDefaultClients,
     saveExtraCols,
     openPurgePinModal,
     verifyPinAndPurge,

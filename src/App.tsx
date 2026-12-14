@@ -6,7 +6,6 @@
 import {useEffect} from 'react';
 import {OfflineIndicator} from './components/OfflineIndicator';
 import {PWAInstallButton} from './components/PWAInstallButton';
-import {initMdSuite} from './mdSuiteEngine';
 
 const w = () => window as any;
 
@@ -129,7 +128,9 @@ function ChristmasHat({idPrefix = 'app'}: {idPrefix?: string}) {
 
 export default function App() {
   useEffect(() => {
-    initMdSuite();
+    void import('./mdSuiteEngine').then(({initMdSuite}) => {
+      initMdSuite();
+    });
   }, []);
 
   return (

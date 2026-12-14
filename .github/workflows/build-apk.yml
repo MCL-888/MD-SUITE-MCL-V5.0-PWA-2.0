@@ -35,7 +35,11 @@ jobs:
           {
             "appId": "com.mcl.mdsuite",
             "appName": "MD SUITE MCL",
-            "webDir": "dist"
+            "webDir": "dist",
+            "android": {
+              "allowMixedContent": false,
+              "webContentsDebuggingEnabled": false
+            }
           }
           EOF
           npx cap add android
