@@ -5,6 +5,7 @@
 import {
   buildFallbackDocFromText,
   dataUrlToFile,
+  formatShortDateEs,
   generateShareExcelBlob,
   generateSharePdfBlob,
   renderSharePngDataUrl,
@@ -65,72 +66,12 @@ export function initMdSuite() {
   };
   let isDriveSyncing = false;
 
-  // ---------- Datos Iniciales Precargados (63 Clientes + Muestras) ----------
+  // ---------- Datos Iniciales Precargados (3 Clientes de Ejemplo + Muestras) ----------
   const DEFAULT_CLIENTS = (
     [
-      ['C000017', 'JOSE JUSTO SEVILLA SUAREZ', 'DEALER', 'OAXACA', 'JUAREZ SUR', 0],
-      ['C000056', 'LIZBETH CORREA GARCIA', 'DEALER', 'VERACRUZ', 'LOMAS VERDES', 45249.14],
-      ['C000064', 'ATRUM MOTORS DE MEXICO', 'DEALER', 'NUEVO LEON', 'CANDIANI', 0],
-      ['C000167', 'RODOLFO GOMEZ ALARCON', 'DEALER', 'OAXACA', 'ISLA CENTRO', 85719.21],
-      ['C000318', 'MOTOS EL ARGENTINO', 'REFACCIONARIA', 'JALISCO', 'HACIENDA SANTA FE', 0],
-      ['C000339', 'MOTOSHOP TABASCO', 'DEALER', 'TABASCO', 'VILLAHERMOSA CENTRO', 310894.98],
-      ['C000345', 'REFACCIONES Y SERVICIO APACHE', 'REFACCIONARIA', 'CHIAPAS', 'TUXTLA GUTIERREZ CENTRO', 0],
-      ['C000350', 'HUGO CONCEPCION HERNANDEZ HERNANDEZ', 'REFACCIONARIA', 'TABASCO', 'DOMICILIO DE ENTREGA', 0],
-      ['C000367', 'MANUEL ALEJANDRO LOPEZ ROJAS', 'MAYORISTA', 'OAXACA', 'OAXACA', 0],
-      ['C000375', 'JUAN GOMEZ RUIZ', 'REFACCIONARIA', 'CHIAPAS', 'TEOPISCA', 0],
-      ['C000378', 'MARIBEL LUIS MARTINEZ', 'DEALER', 'OAXACA', 'ZAACHILA', 0],
-      ['C000386', 'JUAN GABRIEL VAZQUEZ VELAZQUEZ', 'REFACCIONARIA', 'CHIAPAS', 'CINTALAPA DE FIGUEROA CENTRO', 0],
-      ['C000389', 'MILDRED YANIRA ROJAS MONTEJO', 'REFACCIONARIA', 'CHIAPAS', 'EL CEDRO', 69603.21],
-      ['C000419', 'ALFONSO DE JESUS CHAGOYA LOPEZ', 'REFACCIONARIA', 'OAXACA', 'EL ROSARIO PARTE ALTA', 0],
-      ['C000433', 'ALEJANDRO GARCIA VIDAL', 'REFACCIONARIA', 'OAXACA', 'OAXACA', 0],
-      ['C000447', 'ALEJANDRA DE LOS SANTOS SOLIS', 'DEALER', 'CHIAPAS', 'LAS ANIMAS', 2806.76],
-      ['C000477', 'JOSE HECTOR ROJAS BARRERA', 'REFACCIONARIA', 'TABASCO', 'TABASCO', 0],
-      ['C000479', 'MIQUEAS MARTINEZ LLANDEZ', 'REFACCIONARIA', 'OAXACA', 'HEROICA CIUDAD DE EJUTLA DE CRESPO CENTRO', 14400],
-      ['C000483', 'MARIEL MORALES GERONIMO', 'REFACCIONARIA', 'TABASCO', 'TABASCO', 0],
-      ['C000485', 'JORGE ANTONIO PADILLA ARIAS', 'REFACCIONARIA', 'COLIMA', 'MARINA NACIONAL', 0],
-      ['C000488', 'LUCIA JUAREZ HERNANDEZ', 'REFACCIONARIA', 'TABASCO', 'TABASCO', 0],
-      ['C000518', 'JOSE ANTONIO UC MAY', 'REFACCIONARIA', 'YUCATAN', 'YUCATAN', 0],
-      ['C000526', 'URIEL HORACIO FLORES ORTEGA', 'REFACCIONARIA', 'OAXACA', 'OAXACA', 0],
-      ['C000533', 'GERARDO CRUZ OCAÑA', 'REFACCIONARIA', 'CHIAPAS', 'CHIAPAS', 0],
-      ['C000535', 'NORMA GUADALUPE SANSORES CHABLE', 'REFACCIONARIA', 'OAXACA', 'OAXACA', 0],
-      ['C000618', 'AGUSTIN REYES VALENCIA', 'REFACCIONARIA', 'TABASCO', 'TABASCO', 56479],
-      ['C000619', 'ESTHER LILIANA SERAFIN ANGLES', 'REFACCIONARIA', 'TABASCO', 'DOMICILIO DE ENTREGA', 0],
-      ['C000627', 'BELLANIRA MUÑOZ DIAZ', 'REFACCIONARIA', 'TABASCO', 'DOMICILIO DE ENTREGA', 0],
-      ['C000643', 'SABINO AGUSTIN ROJAS SANTIAGO', 'REFACCIONARIA', 'OAXACA', 'OAXACA', 102557.43],
-      ['C000652', 'FELIPE DE JESUS DIAZ GARNICA', 'REFACCIONARIA', 'OAXACA', 'TEOTITLAN DE FLORES MAGON CENTRO', 0],
-      ['C000653', 'RIGOBERTO VICTORIA MENDOZA', 'REFACCIONARIA', 'OAXACA', 'LA PENA', 0],
-      ['C000657', 'ALFREDO REYES NUÑEZ', 'REFACCIONARIA', 'TABASCO', 'LA ESCALERA', 0],
-      ['C000668', 'JOSE REFUGIO VALENZUELA JIMENEZ', 'REFACCIONARIA', 'JALISCO', 'JALISCO', 0],
-      ['C000678', 'VELOZ MOTOCICLETAS', 'DEALER', 'OAXACA', 'PUEBLO NUEVO', 0],
-      ['C000749', 'JCV TDT MOTOR CYCLE', 'DEALER', 'CHIAPAS', 'COMITAN', 39125.23],
-      ['C000751', 'FRANKLIN REYES TARACENA', 'REFACCIONARIA', 'TABASCO', 'BENITO JUAREZ', 15661.06],
-      ['C000764', 'MARTHA CECILIA ROBLES VAZQUEZ', 'REFACCIONARIA', 'OAXACA', 'ACALA CENTRO', 424138.76],
-      ['C000779', 'EDER RODOLFO ARAGON FLORES', 'REFACCIONARIA', 'OAXACA', 'OAXACA', 0],
-      ['C000832', 'LETICIA RODRIGUEZ MAYORGA', 'REFACCIONARIA', 'CHIAPAS', 'CHIAPAS', 41149.45],
-      ['C000874', 'MARIO ANTONIO SANTIAGO', 'REFACCIONARIA', 'OAXACA', 'OAXACA', 0],
-      ['C000889', 'YOLANDA GARCIA SARAO', 'CSA', 'CHIAPAS', 'CHIAPAS', 0],
-      ['C000930', 'JUAN IGNACIO ROSALES ACEVEDO', 'CSA', 'OAXACA', 'OAXACA', 13545.67],
-      ['C000950', 'LEONARDO ORTIZ CRUZ', 'REFACCIONARIA', 'OAXACA', 'OAXACA', 0],
-      ['C000951', 'LORENZA REGALADO PARADA', 'REFACCIONARIA', 'OAXACA', 'OAXACA', 0],
-      ['C000953', 'CORPORATIVO BLALHU', 'DEALER', 'CHIAPAS', 'PRUDENCIO MOSCOSO PASTRANA', 35618.37],
-      ['C000956', 'JUAN LOPEZ HERNANDEZ', 'REFACCIONARIA', 'CHIAPAS', 'CHIAPAS', 43438.39],
-      ['C000962', 'CANDELARIA SANTIZ LOPEZ', 'REFACCIONARIA', 'CHIAPAS', 'OCOSINGO SANTIZ PG', 20930.53],
-      ['C000966', 'GABRIEL HERNANDEZ JIMENEZ', 'REFACCIONARIA', 'TABASCO', 'TABASCO', 10482.95],
-      ['C000970', 'TOMAS CORDOVA RODRIGUEZ', 'REFACCIONARIA', 'TABASCO', 'TABASCO', 0],
-      ['C000983', 'VIRIDIANA MERINO DE LOS SANTOS', 'CSA', 'CHIAPAS', 'CHIAPAS', 0],
-      ['C001018', 'ANTONIA RODRIGUEZ RAMOS', 'REFACCIONARIA', 'OAXACA', 'OAXACA', 0],
-      ['C001033', 'CRISANTO SALAZAR RUIZ', 'REFACCIONARIA', 'TABASCO', 'TABASCO', 0],
-      ['C001034', 'ELISEO SERAFIN MORALES', 'REFACCIONARIA', 'TABASCO', 'TABASCO', 68869.97],
-      ['C001035', 'LIMBER EVANNIE OCHOA AGUILAR', 'REFACCIONARIA', 'CHIAPAS', 'CHIAPAS', 0],
-      ['C001049', 'VIDAL NOLBERTO ARECHIGA PEREZCHICA', 'REFACCIONARIA', 'JALISCO', 'JALISCO', 0],
-      ['C001053', 'JESSICA IVONNE FLORES MORENO', 'REFACCIONARIA', 'TABASCO', 'TABASCO', 9932.95],
-      ['C001068', 'MARCO ANTONIO LOPEZ AYUSO', 'REFACCIONARIA', 'OAXACA', 'OAXACA', 0],
-      ['C001084', 'GERARDO JOSE MELCHOR GONZALEZ', 'REFACCIONARIA', 'OAXACA', 'DIERECCION DE ENTREGA', 0],
-      ['C001105', 'SILVESTRE ANTONIO RAMON ROSAS MORALES', 'REFACCIONARIA', 'CHIAPAS', 'DOMICILLIO DE ENTREGA', 0],
-      ['C001125', 'AGUSTIN HERNANDEZ ALVAREZ', 'REFACCIONARIA', 'OAXACA', 'PUTLA DE GUERRERO CENTRO', 0],
-      ['C001126', 'JOAQUIN ROSENDO CRUZ RODRIGUEZ', 'REFACCIONARIA', 'OAXACA', 'DOMICILIO DE ENTREGA', 0],
-      ['C001167', 'AMAIRANI MOGUEL FERRERA', 'REFACCIONARIA', 'TAMAULIPAS', 'ENTREGA', 0],
-      ['C001168', 'MARIA ISABEL RUÍZ VAZQUEZ', 'REFACCIONARIA', 'CHIAPAS', 'ENTREGA', 0],
+      ['C900001', 'REFACCIONARIA EJEMPLO CENTRO', 'REFACCIONARIA', 'ESTADO DEMO', 'ZONA CENTRO', 48500],
+      ['C900002', 'MOTOS Y SERVICIOS DEL SUR', 'DEALER', 'ESTADO DEMO', 'ZONA SUR', 82300],
+      ['C900003', 'TALLER DEMO EXPRESS', 'CSA', 'ESTADO DEMO', 'ZONA NORTE', 26400],
     ] as [string, string, string, string, string, number][]
   ).map(([code, name, clientType, state, municipality, monthlyAvg]) => ({
     code,
@@ -159,44 +100,22 @@ export function initMdSuite() {
   ).map(([code, description, available, listPrice]) => ({code, description, available, listPrice}));
 
   const SAMPLE_RECEIVABLES = [
-    {serie: 'ENTREFAC', docNumber: '5150888', clientCode: 'C000167', clientName: 'RODOLFO GOMEZ ALARCON', amount: 1515.03, docDate: '2026-11-17', dueDate: '17/11/2026', reference: 'MDVORC000167262700112', docClass: 'Entregas', advisor: 'Alberto Macal', proforma: '', extraCols: {}},
-    {serie: 'ENTREFAC', docNumber: '5149414', clientCode: 'C000678', clientName: 'VELOZ MOTOCICLETAS', amount: 31.17, docDate: '2026-11-06', dueDate: '06/11/2026', reference: '', docClass: 'Entregas', advisor: 'Alberto Macal', proforma: '', extraCols: {}},
-    {serie: 'ENTREFAC', docNumber: '5151020', clientCode: 'C000339', clientName: 'MOTOSHOP TABASCO', amount: 8420.5, docDate: '2026-11-19', dueDate: '19/11/2026', reference: 'MDVORC000339262700201', docClass: 'Entregas', advisor: 'Alberto Macal', proforma: '', extraCols: {}},
-    {serie: 'ENTREGA', docNumber: '197573', clientCode: 'C000618', clientName: 'AGUSTIN REYES VALENCIA', amount: 21000.0, docDate: '2024-10-03', dueDate: '03/10/2024', reference: '', docClass: 'Entregas', advisor: 'Alberto Macal', proforma: '', extraCols: {}},
+    {serie: 'ENTREFAC', docNumber: '900101', clientCode: 'C900001', clientName: 'REFACCIONARIA EJEMPLO CENTRO', amount: 4850.5, docDate: '2026-12-01', dueDate: '15/12/2026', reference: 'EJEMPLO-001', docClass: 'Entregas', advisor: 'Asesor Demo', proforma: '', extraCols: {}},
+    {serie: 'ENTREFAC', docNumber: '900102', clientCode: 'C900002', clientName: 'MOTOS Y SERVICIOS DEL SUR', amount: 12340.0, docDate: '2026-12-05', dueDate: '20/12/2026', reference: 'EJEMPLO-002', docClass: 'Entregas', advisor: 'Asesor Demo', proforma: '', extraCols: {}},
+    {serie: 'ENTREFAC', docNumber: '900103', clientCode: 'C900003', clientName: 'TALLER DEMO EXPRESS', amount: 1920.75, docDate: '2026-12-10', dueDate: '24/12/2026', reference: 'EJEMPLO-003', docClass: 'Entregas', advisor: 'Asesor Demo', proforma: '', extraCols: {}},
   ];
 
   const SAMPLE_SHIPMENTS = [
-    {carrier: 'PAQUETE EXPRESS', guide: 'TLC01WW2435217', tracking: '381258463652', shipDate: '2026-11-20', clientCode: 'C000339', clientName: 'MOTOSHOP TABASCO', reference: 'PL-188292 E-5149141', status: 'EN RUTA', boxes: '1', recipient: 'MOTOSHOP TABASCO AV', extraCols: {}},
-    {carrier: 'PAQUETE EXPRESS', guide: 'TLC01WW2435223', tracking: '381258464002', shipDate: '2026-11-20', clientCode: 'C000832', clientName: 'LETICIA RODRIGUEZ MAYORGA', reference: 'PL-190407 E-5151069', status: 'EN RUTA', boxes: '7', recipient: 'LETICIA RODRIGUEZ MAYORGA', extraCols: {}},
-    {carrier: 'PAQUETE EXPRESS', guide: 'TLC01WW2435226', tracking: '381258464713', shipDate: '2026-11-20', clientCode: 'C000618', clientName: 'AGUSTIN REYES VALENCIA', reference: 'PL-190415 E-5151071', status: 'EN RUTA', boxes: '2', recipient: 'AGUSTIN REYES VALENCIA', extraCols: {}},
-    {carrier: 'PAQUETE EXPRESS', guide: 'TLC01WW2435731', tracking: '381258503359', shipDate: '2026-11-20', clientCode: 'C000479', clientName: 'MIQUEAS MARTINEZ LLANDEZ', reference: 'PL-190461 E-5151123', status: 'EN RUTA', boxes: '3', recipient: 'MIQUEAS MARTINEZ LLANDEZ', extraCols: {}},
+    {carrier: 'PAQUETE EXPRESS', guide: 'DEMO0100001', tracking: '000100000001', shipDate: '2026-12-10', clientCode: 'C900001', clientName: 'REFACCIONARIA EJEMPLO CENTRO', reference: 'PL-9001 E-900101', status: 'EN RUTA', boxes: '2', recipient: 'REFACCIONARIA EJEMPLO CENTRO', extraCols: {}},
+    {carrier: 'PAQUETE EXPRESS', guide: 'DEMO0100002', tracking: '000100000002', shipDate: '2026-12-11', clientCode: 'C900002', clientName: 'MOTOS Y SERVICIOS DEL SUR', reference: 'PL-9002 E-900102', status: 'EN RUTA', boxes: '4', recipient: 'MOTOS Y SERVICIOS DEL SUR', extraCols: {}},
+    {carrier: 'PAQUETE EXPRESS', guide: 'DEMO0100003', tracking: '000100000003', shipDate: '2026-12-12', clientCode: 'C900003', clientName: 'TALLER DEMO EXPRESS', reference: 'PL-9003 E-900103', status: 'ENTREGADO', boxes: '1', recipient: 'TALLER DEMO EXPRESS', extraCols: {}},
   ];
 
   const SAMPLE_SALES = (
     [
-      ['C000056', 'LIZBETH CORREA GARCIA', 'BAJAJ PLAYA VICENTE', 24852, 5232, 7412, 6104, 43600, 18252.09, 6768.7, 502.35, 19726, 45249.14, 54115.45, 51812.62, 6563.48],
-      ['C000167', 'RODOLFO GOMEZ ALARCON', 'BAJAJ LOMA BONITA', 17287.67, 3639.51, 5155.97, 4246.1, 30329.25, 13672.77, 541, 3630.48, 0, 17844.25, 20716.39, 17844.25, 0],
-      ['C000167', 'RODOLFO GOMEZ ALARCON', 'BAJAJ ISLA', 42403.73, 8927.1, 12646.73, 10414.95, 74392.5, 25085.91, 41669.45, 1119.6, 0, 67874.96, 76440.91, 75762.39, 7887.43],
-      ['C000339', 'MOTOSHOP TABASCO', 'BAJAJ CARDENAS TABASCO', 31065, 6540, 9265, 7630, 54500, 20890.56, 0, 5518.23, 0, 26408.79, 46963.11, 45502.15, 19093.36],
-      ['C000339', 'MOTOSHOP TABASCO', 'BAJAJ PALENQUE', 31065, 6540, 9265, 7630, 54500, 7959.04, 5585.1, 3301.67, 29981, 46826.81, 23021.46, 29602.06, 12756.25],
-      ['C000339', 'MOTOSHOP TABASCO', 'BAJAJ VILLAHERMOSA', 86982, 18312, 25942, 21364, 152600, 47285.42, 23229.64, 14132.13, 0, 84647.19, 114162.82, 135796.05, 51148.86],
-      ['C000339', 'MOTOSHOP TABASCO', 'BAJAJ COMALCALCO', 62130, 13080, 18530, 15260, 109000, 35604.05, 2371.7, 15458.77, 18497, 71931.52, 61654.39, 64499.49, 0],
-      ['C000389', 'MILDRED YANIRA ROJAS MONTEJO', 'DIRECCION DE ENTREGA', 24852, 5232, 7412, 6104, 43600, 69603.21, 0, 0, 0, 69603.21, 78152.71, 69603.21, 0],
-      ['C000447', 'ALEJANDRA DE LOS SANTOS SOLIS', 'BAJAJ CINTALAPA', 7766.25, 1635, 2316.25, 1907.5, 13625, 312.82, 0, 1822.53, 0, 2135.35, 1762.94, 2135.35, 0],
-      ['C000479', 'MIQUEAS MARTINEZ LLANDEZ', 'DIRECCION DE ENTREGA', 24852, 5232, 7412, 6104, 43600, 0, 0, 0, 14400, 14400, 35817.1, 36887.86, 22487.86],
-      ['C000618', 'AGUSTIN REYES VALENCIA', 'DOMICILIO ENTREGA', 0, 0, 0, 0, 0, 56479, 0, 0, 0, 56479, 63187.15, 56479, 0],
-      ['C000643', 'SABINO AGUSTIN ROJAS SANTIAGO', 'DIRECCION ENTREGA', 49704, 10464, 14824, 12208, 87200, 102557.43, 0, 0, 0, 102557.43, 211923.81, 102557.43, 0],
-      ['C000749', 'JCV TDT MOTOR CYCLE', 'BAJAJ COMITAN', 20875.68, 4394.88, 6226.08, 5127.36, 36624, 13969.08, 6513.04, 2669.71, 15973.4, 39125.23, 39232.93, 39125.23, 0],
-      ['C000751', 'FRANKLIN REYES TARACENA', 'DIRECCION DE ENTREGA', 12426, 2616, 3706, 3052, 21800, 14988.86, 672.2, 0, 0, 15661.06, 33743.99, 15661.06, 0],
-      ['C000764', 'MARTHA CECILIA ROBLES VAZQUEZ', 'DIRECCION ENTREGA', 93195, 19620, 27795, 22890, 163500, 424138.76, 0, 0, 0, 424138.76, 0, 424138.76, 0],
-      ['C000832', 'LETICIA RODRIGUEZ MAYORGA', 'DIRECCION DE ENTREGA', 15532.5, 3270, 4632.5, 3815, 27250, 41149.45, 0, 0, 0, 41149.45, 74339.14, 41149.45, 0],
-      ['C000930', 'JUAN IGNACIO ROSALES ACEVEDO', 'DIRECCION DE ENTREGA', 6213, 1308, 1853, 1526, 10900, 0, 9063.16, 4482.51, 0, 13545.67, 39320.66, 29815.96, 16270.29],
-      ['C000953', 'CORPORATIVO BLALHU', 'BAJAJ SAN CRISTOBAL NORTE', 22988.1, 4839.6, 6856.1, 5646.2, 40330, 10489.97, 0, 767.4, 0, 11257.37, 11942.03, 11377.37, 120],
-      ['C000956', 'JUAN LOPEZ HERNANDEZ', 'DIRECCION DE ENTREGA', 43491, 9156, 12971, 10682, 76300, 43438.39, 0, 0, 0, 43438.39, 83326.1, 44474.46, 1036.07],
-      ['C000962', 'CANDELARIA SANTIZ LOPEZ', 'OCOSINGO SANTIZ PG', 31065, 6540, 9265, 7630, 54500, 20930.53, 0, 0, 0, 20930.53, 116113.42, 20930.53, 0],
-      ['C000966', 'GABRIEL HERNANDEZ JIMENEZ', 'DIRECCION DE ENTREGA', 15656.76, 3296.16, 4669.56, 3845.52, 27468, 10482.95, 0, 0, 0, 10482.95, 30017.93, 10482.95, 0],
-      ['C001034', 'ELISEO SERAFIN MORALES', 'DIRECCION DE ENTREGA', 24852, 5232, 7412, 6104, 43600, 67594.77, 1275.2, 0, 0, 68869.97, 99353.07, 68869.97, 0],
-      ['C001053', 'JESSICA IVONNE FLORES MORENO', 'DIRECCION DE ENTREGA', 12426, 2616, 3706, 3052, 21800, 9932.95, 0, 0, 0, 9932.95, 28960.93, 24600.74, 14667.79],
+      ['C900001', 'REFACCIONARIA EJEMPLO CENTRO', 'SUCURSAL CENTRO', 28000, 6200, 8400, 5900, 48500, 21400, 4800, 5200, 3100, 34500, 41200, 34500, 0],
+      ['C900002', 'MOTOS Y SERVICIOS DEL SUR', 'SUCURSAL SUR', 46500, 10200, 14100, 11500, 82300, 38900, 8100, 9400, 6200, 62600, 74500, 68100, 5500],
+      ['C900003', 'TALLER DEMO EXPRESS', 'SUCURSAL NORTE', 15200, 3400, 4600, 3200, 26400, 14100, 2900, 3100, 1800, 21900, 25000, 21900, 0],
     ] as [string, string, string, number, number, number, number, number, number, number, number, number, number, number, number, number][]
   ).map(([clientCode, clientName, branch, oRef, oMan, oDes, oLub, oTot, rRef, rMan, rDes, rLub, rTot, pIng, pPrep, pNoPag]) => ({
     clientCode,
@@ -233,6 +152,7 @@ export function initMdSuite() {
     meta: {},
 
     exSub: 'CONSULTA',
+    exExpressQ: '',
     exSingleCli: '',
     exSingleDisc: '',
     exSingleQ: '',
@@ -529,6 +449,29 @@ export function initMdSuite() {
     if (State.auth.username) return State.auth.fullName ? `${State.auth.fullName} (${State.auth.username})` : State.auth.username;
     return 'Alberto Macal';
   }
+  function cleanFilenameToken(val: any, fallback = 'GENERAL', maxLen = 36) {
+    const cleaned = String(val || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9\-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, maxLen)
+      .replace(/^_+|_+$/g, '');
+    return cleaned || fallback;
+  }
+  function activeUserCode() {
+    if (State.auth.isDemo) return 'DEMO';
+    if (State.auth.username) return cleanFilenameToken(State.auth.username, 'MD', 24);
+    return 'LOCAL';
+  }
+  function buildDocFilename(docType: string, account = 'GENERAL', dateInput?: any) {
+    const tipo = cleanFilenameToken(docType, 'DOC', 8);
+    const cuenta = cleanFilenameToken(account, 'GENERAL', 36);
+    const fecha = formatShortDateEs(dateInput);
+    const usuario = activeUserCode();
+    return `${tipo}_${cuenta}_${fecha}_MD_${usuario}`;
+  }
 
   // ---------- Persistencia LocalStorage ----------
   function buildDesgloseFallback(salesRows: any[], clientsList: any[]) {
@@ -558,13 +501,22 @@ export function initMdSuite() {
     };
     State.auth = readJ(LS_KEYS.AUTH, State.auth);
     State.mdusSeq = parseInt(localStorage.getItem(LS_KEYS.MDUS_SEQ) || '1', 10) || 1;
-    State.clients = readJ(LS_KEYS.CLIENTS, null) || [...DEFAULT_CLIENTS];
+    const savedClients = readJ(LS_KEYS.CLIENTS, null);
+    const savedMeta = readJ(LS_KEYS.META, null);
+    const hasStaleDefault63 =
+      Array.isArray(savedClients) &&
+      savedClients.length === 63 &&
+      (!savedMeta?.cliUpdated || String(savedMeta.cliUpdated).includes('63'));
+    State.clients = hasStaleDefault63 || !Array.isArray(savedClients) ? [...DEFAULT_CLIENTS] : savedClients;
     State.inventory = readJ(LS_KEYS.INVENTORY, null) || [...SAMPLE_INVENTORY];
-    State.receivables = readJ(LS_KEYS.RECEIVABLES, null) || [...SAMPLE_RECEIVABLES];
-    State.shipments = readJ(LS_KEYS.SHIPMENTS, null) || [...SAMPLE_SHIPMENTS];
-    State.sales = readJ(LS_KEYS.SALES, null) || [...SAMPLE_SALES];
-    State.desglose = readJ(LS_KEYS.DESGLOSE, null) || buildDesgloseFallback(State.sales, State.clients);
-    State.meta = readJ(LS_KEYS.META, null) || {
+    State.receivables = hasStaleDefault63 || !readJ(LS_KEYS.RECEIVABLES, null) ? [...SAMPLE_RECEIVABLES] : readJ(LS_KEYS.RECEIVABLES, null);
+    State.shipments = hasStaleDefault63 || !readJ(LS_KEYS.SHIPMENTS, null) ? [...SAMPLE_SHIPMENTS] : readJ(LS_KEYS.SHIPMENTS, null);
+    State.sales = hasStaleDefault63 || !readJ(LS_KEYS.SALES, null) ? [...SAMPLE_SALES] : readJ(LS_KEYS.SALES, null);
+    State.desglose =
+      hasStaleDefault63 || !readJ(LS_KEYS.DESGLOSE, null)
+        ? buildDesgloseFallback(State.sales, State.clients)
+        : readJ(LS_KEYS.DESGLOSE, null);
+    State.meta = savedMeta || {
       exMeta: 'Muestra (12 cód.) · Sube tu .xlsx cada 2 días',
       exActStamp: '',
       cobMeta: 'Muestra cargada · Sube tu Excel diario',
@@ -573,10 +525,10 @@ export function initMdSuite() {
       venPeriodLabel: 'Muestra / Base',
       venReportDate: '',
       exHub: 'Muestra inicial (12 códigos)',
-      cobHub: 'Muestra inicial (4 documentos)',
-      envHub: 'Muestra inicial (4 guías)',
-      venHub: 'Muestra inicial (23 sucursales)',
-      cliUpdated: `Precargada (${State.clients.length} clientes)`,
+      cobHub: 'Muestra inicial (3 documentos)',
+      envHub: 'Muestra inicial (3 guías)',
+      venHub: 'Muestra inicial (3 sucursales)',
+      cliUpdated: `Precargada (${State.clients.length} clientes de ejemplo)`,
       cliLastAdded: '—',
       extraCob: 'Sucursal',
       extraEnv: 'Sucursal',
@@ -585,6 +537,15 @@ export function initMdSuite() {
       detEnv: [],
       detVen: [],
     };
+    if (hasStaleDefault63) {
+      State.meta.cliUpdated = `Precargada (${State.clients.length} clientes de ejemplo)`;
+      saveKey(LS_KEYS.CLIENTS, State.clients);
+      saveKey(LS_KEYS.RECEIVABLES, State.receivables);
+      saveKey(LS_KEYS.SHIPMENTS, State.shipments);
+      saveKey(LS_KEYS.SALES, State.sales);
+      saveKey(LS_KEYS.DESGLOSE, State.desglose);
+      saveKey(LS_KEYS.META, State.meta);
+    }
     State.cobStart = todayISO();
     State.cobEnd = todayISO();
     State.cobMonth = currentYM();
@@ -913,6 +874,40 @@ export function initMdSuite() {
     const el = document.getElementById(id) as HTMLInputElement | null;
     if (el) el.type = el.type === 'password' ? 'text' : 'password';
   }
+  let welcomeTimerId: any = null;
+  let welcomeClosingTimerId: any = null;
+  function dismissWelcomeCard() {
+    clearTimeout(welcomeTimerId);
+    clearTimeout(welcomeClosingTimerId);
+    const overlay = document.getElementById('welcomeOverlay');
+    if (!overlay || overlay.classList.contains('hidden')) return;
+    overlay.classList.add('closing');
+    welcomeClosingTimerId = setTimeout(() => {
+      overlay.classList.add('hidden');
+      overlay.classList.remove('closing');
+    }, 210);
+  }
+  function showWelcomeCard(name: string, roleLabel: string, subtitle: string) {
+    const overlay = document.getElementById('welcomeOverlay');
+    if (!overlay) return;
+    clearTimeout(welcomeTimerId);
+    clearTimeout(welcomeClosingTimerId);
+    const titleEl = document.getElementById('welcomeTitle');
+    const roleEl = document.getElementById('welcomeRolePill');
+    const subEl = document.getElementById('welcomeSub');
+    const fillEl = document.getElementById('welcomeProgressFill');
+    if (titleEl) titleEl.textContent = `¡Bienvenido, ${name}!`;
+    if (roleEl) roleEl.textContent = roleLabel;
+    if (subEl) subEl.textContent = subtitle;
+    overlay.classList.remove('closing', 'hidden');
+    if (fillEl) {
+      fillEl.style.animation = 'none';
+      void fillEl.offsetWidth;
+      fillEl.style.animation = '';
+    }
+    playUploadSuccessSound();
+    welcomeTimerId = setTimeout(() => dismissWelcomeCard(), 2500);
+  }
   async function submitLogin() {
     const normUser = normalizeMdUserCode((document.getElementById('loginUser') as HTMLInputElement)?.value);
     const pinEl = document.getElementById('loginPin') as HTMLInputElement | null;
@@ -932,8 +927,13 @@ export function initMdSuite() {
       };
       saveKey(LS_KEYS.AUTH, State.auth);
       if (pinEl) pinEl.value = '';
-      toast('Sesión Master iniciada (AMACAL)');
-      return renderAuthOrApp();
+      renderAuthOrApp();
+      showWelcomeCard(
+        State.auth.fullName || ADMIN_MASTER_USER,
+        'Sesión Master · AMACAL',
+        'Acceso completo a Refacciones MD listo para operar.',
+      );
+      return;
     }
     if (!State.auth.activated || !State.auth.username) {
       return toast('Usa AMACAL con PIN 9937, activa tu llave MDUS o entra en Modo Demo');
@@ -948,8 +948,12 @@ export function initMdSuite() {
     State.auth.demoExpiresAt = 0;
     saveKey(LS_KEYS.AUTH, State.auth);
     if (pinEl) pinEl.value = '';
-    toast(`Bienvenido, ${State.auth.fullName || State.auth.username}`);
     renderAuthOrApp();
+    showWelcomeCard(
+      State.auth.fullName || State.auth.username,
+      `Usuario · ${State.auth.username}`,
+      'Sesión local iniciada correctamente en Refacciones MD.',
+    );
   }
   function startDemoSession() {
     State.clients = [...DEFAULT_CLIENTS];
@@ -961,6 +965,7 @@ export function initMdSuite() {
     State.meta.exMeta = 'Modo Demo · Catálogo de muestra';
     State.meta.venPeriodLabel = 'Demo (Muestra)';
     State.meta.venReportDate = formatDMY(todayISO());
+    State.meta.cliUpdated = `Precargada (${State.clients.length} clientes de ejemplo)`;
     State.auth = {
       ...State.auth,
       loggedIn: true,
@@ -977,8 +982,8 @@ export function initMdSuite() {
     saveKey(LS_KEYS.DESGLOSE, State.desglose);
     saveKey(LS_KEYS.META, State.meta);
     saveKey(LS_KEYS.AUTH, State.auth);
-    toast('Modo Demo activo por 2 horas con datos de muestra');
     renderAuthOrApp();
+    showWelcomeCard('Usuario Demo', 'Modo Demo · 2 horas', 'Explora la suite con los 3 clientes de ejemplo.');
   }
   function shareActivationRequest() {
     const name = (document.getElementById('actFullName') as HTMLInputElement).value.trim();
@@ -999,7 +1004,7 @@ export function initMdSuite() {
       title: 'Solicitud de Llave de Activación',
       subtitle: 'Registro e Inicialización · Refacciones MD',
       badge: u,
-      filenameBase: `Solicitud_Llave_${u}`,
+      filenameBase: buildDocFilename('SOL', u),
       text: msg,
       meta: [
         {label: 'Nombre Completo', value: name},
@@ -1049,10 +1054,11 @@ export function initMdSuite() {
       localStorage.setItem(LS_KEYS.MDUS_SEQ, String(State.mdusSeq));
     }
     saveKey(LS_KEYS.AUTH, State.auth);
-    toast(`Aplicación activada para ${username}`);
     renderAuthOrApp();
+    showWelcomeCard(fullName, `Activado · ${username}`, 'Tu acceso local ha quedado configurado.');
   }
   function logoutSession() {
+    dismissWelcomeCard();
     clearInterval(demoTimerId);
     State.auth.loggedIn = false;
     State.auth.isDemo = false;
@@ -1175,6 +1181,7 @@ export function initMdSuite() {
       </div>
       <div class="seg-tabs">
         <button class="seg-tab ${State.exSub === 'CONSULTA' ? 'active' : ''}" onclick="State.exSub='CONSULTA';renderTabContent()">Consulta</button>
+        <button class="seg-tab ${State.exSub === 'EXPRESS' ? 'active' : ''}" onclick="State.exSub='EXPRESS';renderTabContent()">Consulta Express</button>
         <button class="seg-tab ${State.exSub === 'LOTE' ? 'active' : ''}" onclick="State.exSub='LOTE';renderTabContent()">Por Lote (100)</button>
         <button class="seg-tab ${State.exSub === 'PUBLICO' ? 'active' : ''}" onclick="State.exSub='PUBLICO';renderTabContent()">Link Clientes</button>
       </div>`;
@@ -1198,6 +1205,27 @@ export function initMdSuite() {
           <div id="exSingleListArea">${renderExSingleListHtml()}</div>
           <div id="exSingleResultsArea">${renderExSingleResultsHtml()}</div>
         </div>
+      </div>`
+      );
+    }
+
+    if (State.exSub === 'EXPRESS') {
+      return (
+        header +
+        `<div class="split-2">
+        <div class="card cyan">
+          <div class="sec-head">
+            <h3 class="sec-title">Consulta Express</h3>
+            <span class="badge b-info">Solo disponibilidad</span>
+          </div>
+          <label class="field-lbl">Código de refacción</label>
+          <div class="row-gap" style="margin-bottom:8px">
+            <input id="exExpressSearchInput" class="inp mono" type="search" autocomplete="off" placeholder="Ej. 01170111" value="${esc(State.exExpressQ)}" oninput="State.exExpressQ=this.value;updateExExpressResultOnly()" />
+            <button type="button" class="btn btn-sec btn-sm" style="flex:0 0 auto;min-height:42px" onclick="clearExExpressSearch()" title="Limpiar código">✕</button>
+          </div>
+          <div style="font-size:12px;color:var(--muted)">Coloca un código para ver al instante código, descripción y estatus de disponibilidad sin cliente ni descuentos.</div>
+        </div>
+        <div id="exExpressResultArea">${renderExExpressResultHtml()}</div>
       </div>`
       );
     }
@@ -1425,7 +1453,7 @@ export function initMdSuite() {
           title: 'Cotización de Refacción',
           subtitle: cliLbl || 'Consulta Individual de Disponibilidad y Precio',
           badge: av.docBadge,
-          filenameBase: `Cotizacion_${it.code}`,
+          filenameBase: buildDocFilename('COT', cli ? cli.code : it.code),
           text: msg,
           meta: [
             ...(cliLbl ? [{label: 'Cliente', value: cliLbl}] : []),
@@ -1507,7 +1535,7 @@ export function initMdSuite() {
       title: 'Cotización de Refacciones',
       subtitle: cliLbl || 'Consulta Múltiple de Disponibilidad y Precio Unitario',
       badge: `${items.length} ${items.length === 1 ? 'código' : 'códigos'}`,
-      filenameBase: cli ? `Consulta_${cli.code}_${items.length}_Codigos` : `Consulta_${items.length}_Codigos`,
+      filenameBase: buildDocFilename('COT', cli ? cli.code : 'GENERAL'),
       text: listMsg,
       meta: [
         ...(cliLbl ? [{label: 'Cliente', value: cliLbl}] : []),
@@ -1606,6 +1634,103 @@ export function initMdSuite() {
     if (listEl) listEl.innerHTML = renderExSingleListHtml();
     if (resEl) resEl.innerHTML = renderExSingleResultsHtml();
     if (!listEl && !resEl) renderTabContent();
+  }
+  function renderExExpressResultHtml() {
+    const qRaw = String(State.exExpressQ || '').trim().toUpperCase().replace(/\s+/g, '');
+    if (!qRaw) {
+      return `<div class="empty-box"><b>Escribe o pega un código</b><div style="font-size:12.5px;margin-top:4px">Coincidencia instantánea al escribir · Muestra únicamente código, descripción y disponibilidad</div></div>`;
+    }
+    const normCode = (v: any) => String(v || '').trim().toUpperCase();
+    const exact = State.inventory.find((it: any) => normCode(it.code) === qRaw);
+    const prefixMatches = exact ? [] : State.inventory.filter((it: any) => normCode(it.code).startsWith(qRaw));
+    const subMatches = exact || prefixMatches.length ? [] : State.inventory.filter((it: any) => normCode(it.code).includes(qRaw));
+    const candidates = exact ? [exact] : prefixMatches.length ? prefixMatches : subMatches;
+    if (!candidates.length) {
+      return `<div class="card red">
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <span class="mono" style="font-weight:800;color:var(--primary)">${esc(qRaw)}</span>
+          <span class="badge b-err">NO LOCALIZADO</span>
+        </div>
+        <div style="font-size:12.5px;color:var(--muted);margin-top:6px">No se encontró ningún código coincidente en el inventario actual.</div>
+      </div>`;
+    }
+    const it = candidates[0];
+    const extraCodes = exact ? [] : candidates.slice(1, 6);
+    const av = getInventoryAvailability(it.available);
+    const msg = [
+      '*Consulta Express · Refacciones MD*',
+      `Código: *${it.code}*`,
+      `Descripción: ${it.description}`,
+      `Estatus: *${av.shareStatus}*`,
+    ].join('\n');
+    (window as any)._exExpMsg = msg;
+    (window as any)._exExpDoc = {
+      title: 'Consulta Express de Disponibilidad',
+      subtitle: 'Disponibilidad de Refacción · Refacciones MD',
+      badge: av.docBadge,
+      filenameBase: buildDocFilename('EXP', it.code),
+      text: msg,
+      meta: [
+        {label: 'Código', value: it.code},
+        {label: 'Estatus', value: av.shareStatus},
+      ],
+      kpis: [
+        {label: 'Código', value: it.code, tone: 'primary'},
+        {label: 'Disponibilidad', value: av.docBadge, tone: av.kpiTone},
+      ],
+      columns: [
+        {header: 'Código', align: 'left', widthWeight: 24, mono: true},
+        {header: 'Descripción', align: 'left', widthWeight: 52},
+        {header: 'Disponibilidad', align: 'center', widthWeight: 24},
+      ],
+      rows: [[it.code, it.description, av.shareStatus]],
+      note: State.meta.exActStamp
+        ? `Actualización de inventario: ${State.meta.exActStamp}. Las existencias pueden variar sin previo aviso.`
+        : 'Las existencias pueden variar sin previo aviso.',
+    } satisfies ShareDocPayload;
+
+    const suggestionsHtml = extraCodes.length
+      ? `<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--border)">
+          <div style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:5px">OTROS CÓDIGOS COINCIDENTES:</div>
+          <div class="chip-scroll" style="margin-bottom:0">
+            ${extraCodes.map((c: any) => `<button type="button" class="btn btn-sec btn-sm mono" style="min-height:30px;padding:4px 9px;font-size:11.5px" data-code="${esc(c.code)}" onclick="pickExExpressCode(this.dataset.code)">${esc(c.code)}</button>`).join('')}
+          </div>
+        </div>`
+      : '';
+
+    return `<div class="card ${av.cardClass}">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="mono" style="font-weight:800;font-size:16px;color:var(--primary)">${esc(it.code)}</span>
+        <span class="badge ${av.badgeClass}">${esc(av.docBadge)}</span>
+      </div>
+      <div style="font-weight:700;font-size:15px;margin:6px 0 4px 0">${esc(it.description)}</div>
+      <div style="font-size:12.5px;color:var(--muted)">Estatus: <b>${esc(av.shareStatus)}</b></div>
+      <div class="grid-2" style="margin-top:10px">
+        <button type="button" class="btn btn-sec btn-sm" onclick="copyText(window._exExpMsg,'Consulta copiada')">📋 Copiar</button>
+        <button type="button" class="btn btn-green btn-sm" onclick="shareViaSystemMenu(window._exExpMsg,'Consulta Express · ${esc(it.code)}',window._exExpDoc)">📤 Compartir</button>
+      </div>
+      ${suggestionsHtml}
+    </div>`;
+  }
+  function updateExExpressResultOnly() {
+    const el = document.getElementById('exExpressResultArea');
+    if (el) el.innerHTML = renderExExpressResultHtml();
+    else renderTabContent();
+  }
+  function pickExExpressCode(code: string) {
+    State.exExpressQ = String(code || '').trim().toUpperCase();
+    const inp = document.getElementById('exExpressSearchInput') as HTMLInputElement | null;
+    if (inp) inp.value = State.exExpressQ;
+    updateExExpressResultOnly();
+  }
+  function clearExExpressSearch() {
+    State.exExpressQ = '';
+    const inp = document.getElementById('exExpressSearchInput') as HTMLInputElement | null;
+    if (inp) {
+      inp.value = '';
+      inp.focus();
+    }
+    updateExExpressResultOnly();
   }
   function renderExPubResultsHtml() {
     const pq = norm(State.pubQ);
@@ -1717,7 +1842,7 @@ export function initMdSuite() {
       title: 'Cotización por Lote de Refacciones',
       subtitle: cliLbl || 'Cliente General · Refacciones MD',
       badge: disc > 0 ? `DESC. ${disc}%` : 'COTIZACIÓN',
-      filenameBase: `Cotizacion_Lote_${cli ? cli.code : 'RefaccionesMD'}`,
+      filenameBase: buildDocFilename('COT', cli ? cli.code : 'GENERAL'),
       text: simpleWaText,
       meta: [
         {label: 'Cliente', value: cliLbl || 'Cliente General'},
@@ -1746,7 +1871,7 @@ export function initMdSuite() {
       title: 'Listado Interno de Códigos',
       subtitle: cliLbl || 'Pedido / Surtido Interno',
       badge: `${avail.length || agg.size} CÓDIGOS`,
-      filenameBase: `Listado_Codigos_${cli ? cli.code : 'MD'}`,
+      filenameBase: buildDocFilename('COT', cli ? `${cli.code}_LISTADO` : 'LISTADO'),
       text: mySimpleListText,
       meta: cliLbl ? [{label: 'Cliente', value: cliLbl}] : undefined,
       columns: [
@@ -1815,7 +1940,7 @@ export function initMdSuite() {
       title: 'Solicitud de Refacciones',
       subtitle: 'Pedido Levantado desde Catálogo de Clientes',
       badge: `${items.length} PARTIDAS`,
-      filenameBase: `Solicitud_Refacciones_${State.pubName.trim() || 'Cliente'}`,
+      filenameBase: buildDocFilename('PED', State.pubName.trim() || State.pubPhone.trim() || 'GENERAL'),
       text: buildPublicOrderText(),
       meta: [
         {label: 'Cliente / Solicitante', value: State.pubName.trim() || 'No especificado'},
@@ -2129,7 +2254,8 @@ function renderCart(){
 }
 renderCart();
 
-function sanitizeFile(b){return String(b||'Solicitud_Refacciones').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/[^A-Za-z0-9_\\-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,60)||'Solicitud_Refacciones';}
+function sanitizeFile(b){return String(b||'PED_GENERAL').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/[^A-Za-z0-9_\\-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,120)||'PED_GENERAL';}
+function shortDateEs(){const M=['ENE','FEB','MAR','ABR','MAY','JUN','JUL','AGO','SEP','OCT','NOV','DIC'],d=new Date();return String(d.getDate()).padStart(2,'0')+M[d.getMonth()]+String(d.getFullYear()).slice(-2);}
 function rrect(ctx,x,y,w,h,r){
   const a=Array.isArray(r)?r:[r,r,r,r];
   ctx.beginPath();ctx.moveTo(x+a[0],y);ctx.lineTo(x+w-a[1],y);ctx.quadraticCurveTo(x+w,y,x+w,y+a[1]);
@@ -2377,7 +2503,8 @@ function openShareModal(){
   const ph=(document.getElementById('cliPhone').value||'').trim()||'No especificado';
   const cm=(document.getElementById('cliComments').value||'').trim();
   const totalPzas=items.reduce(function(s,x){return s+x.qty;},0);
-  const base=sanitizeFile('Solicitud_Refacciones_'+(nm==='No especificado'?'Cliente':nm));
+  const acctTok=sanitizeFile(nm==='No especificado'?(ph==='No especificado'?'GENERAL':ph):nm).toUpperCase().slice(0,36)||'GENERAL';
+  const base='PED_'+acctTok+'_'+shortDateEs()+'_MD_CLIENTE';
   const stamp=new Date().toLocaleString('es-MX');
   const doc={
     title:'Solicitud de Refacciones',
@@ -2610,7 +2737,7 @@ async function copyTxt(){
         title: 'Estado de Entregas por Cobrar',
         subtitle: `${code} · ${name}`,
         badge: `${docs.length} DOC(S)`,
-        filenameBase: `Cobranza_${code}`,
+        filenameBase: buildDocFilename('COB', code),
         text: waText,
         meta: [
           {label: 'Cliente', value: `${code} - ${name}`},
@@ -2641,7 +2768,7 @@ async function copyTxt(){
       title: 'Concentrado de Documentos por Cobrar',
       subtitle: `Filtro: ${periodLabel} · Serie: ${State.cobSerie === 'ALL' ? 'Todas' : State.cobSerie}`,
       badge: `${filtered.length} DOCS`,
-      filenameBase: `Concentrado_Cobranza_${todayISO()}`,
+      filenameBase: buildDocFilename('COB', 'GENERAL'),
       text: allWaText,
       meta: [
         {label: 'Período', value: periodLabel},
@@ -2698,7 +2825,7 @@ async function copyTxt(){
     };
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(toAoA(base, 'Concentrado Por Cobrar')), 'Concentrado');
     State.cobExtraSheets.forEach((s: any) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(toAoA(s.rows, s.tabName)), s.tabName));
-    XLSX.writeFile(wb, `Concentrado_PorCobrar_RefaccionesMD_${todayISO()}.xlsx`);
+    XLSX.writeFile(wb, `${buildDocFilename('COB', 'GENERAL')}.xlsx`);
   }
   function openCobMailTableModal(grpIdx: number) {
     const rows = grpIdx === -1 ? State.cobRes.allFiltered : State.cobRes.grouped[grpIdx].docs;
@@ -2757,7 +2884,7 @@ async function copyTxt(){
     if (!State.mailRes || typeof XLSX === 'undefined') return toast('Genera la tabla primero');
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([State.mailRes.hdrs, ...State.mailRes.rows]), 'TablaCorreo');
-    XLSX.writeFile(wb, `Tabla_Correo_RefaccionesMD_${todayISO()}.xlsx`);
+    XLSX.writeFile(wb, `${buildDocFilename('COB', 'CORREO')}.xlsx`);
   }
 
   /* ============================================================================
@@ -2862,7 +2989,7 @@ async function copyTxt(){
           title: list.length > 1 ? 'Guías de Envío de Refacciones' : 'Guía de Envío de Refacciones',
           subtitle: `${f.clientCode} · ${cName}`,
           badge: carriers.join(' / '),
-          filenameBase: `Guia_${f.clientCode}_${f.shipDate || todayISO()}`,
+          filenameBase: buildDocFilename('GUI', f.clientCode || 'GENERAL', f.shipDate || todayISO()),
           text: waText,
           meta: [
             {label: 'Cliente', value: `${f.clientCode} - ${cName}`},
@@ -2970,7 +3097,7 @@ async function copyTxt(){
       subtitle: `Resumen Consolidado (${groups.length} clientes)`,
       badge: `${pct}% AVANCE`,
       reportDate: repDate,
-      filenameBase: `Reporte_Avance_Ventas_${repDate.replace(/\//g, '-')}`,
+      filenameBase: buildDocFilename('AVA', 'GENERAL', repDate),
       text: allWa,
       meta: [
         {label: 'Fecha del Reporte', value: repDate},
@@ -3033,7 +3160,7 @@ async function copyTxt(){
               subtitle: `${g.clientCode} · ${g.clientName}`,
               badge: `${gp}% AVANCE`,
               reportDate: repDate,
-              filenameBase: `Avance_Ventas_${g.clientCode}_${repDate.replace(/\//g, '-')}`,
+              filenameBase: buildDocFilename('AVA', g.clientCode, repDate),
               text: wa,
               meta: [
                 {label: 'Cliente', value: `${g.clientCode} - ${g.clientName}`},
@@ -3104,7 +3231,7 @@ async function copyTxt(){
                 subtitle: `${g.clientCode} · ${b.branch}`,
                 badge: `${bp}% AVANCE`,
                 reportDate: repDate,
-                filenameBase: `Avance_${g.clientCode}_${b.branch}_${repDate.replace(/\//g, '-')}`,
+                filenameBase: buildDocFilename('AVA', `${g.clientCode}_${b.branch}`, repDate),
                 text: bWa,
                 meta: [
                   {label: 'Cliente', value: `${g.clientCode} - ${g.clientName}`},
@@ -3276,7 +3403,7 @@ async function copyTxt(){
       subtitle: 'Desglose por Línea BGP / BGO',
       badge: `${dg.length} CLIENTES`,
       reportDate: repDate,
-      filenameBase: `Desglose_BGP_BGO_${repDate.replace(/\//g, '-')}`,
+      filenameBase: buildDocFilename('AVA', 'BGP_BGO', repDate),
       text: dgWa,
       meta: [
         {label: 'Fecha del Reporte', value: repDate},
@@ -3467,7 +3594,7 @@ async function copyTxt(){
       });
     });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(brRows), 'Detalle_Sucursales');
-    XLSX.writeFile(wb, `Avance_Ventas_RefaccionesMD_${repDate.replace(/\//g, '-')}.xlsx`);
+    XLSX.writeFile(wb, `${buildDocFilename('AVA', 'GENERAL', repDate)}.xlsx`);
   }
   function exportClientVentasXlsx(gi: number) {
     if (typeof XLSX === 'undefined') return toast('SheetJS no disponible');
@@ -3512,7 +3639,7 @@ async function copyTxt(){
       ];
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sheet2), 'Sucursales');
     }
-    XLSX.writeFile(wb, `Avance_${x.clientCode}_${repDate.replace(/\//g, '-')}.xlsx`);
+    XLSX.writeFile(wb, `${buildDocFilename('AVA', x.clientCode, repDate)}.xlsx`);
   }
   function exportBranchVentasXlsx(gi: number, bi: number) {
     if (typeof XLSX === 'undefined') return toast('SheetJS no disponible');
@@ -3538,8 +3665,7 @@ async function copyTxt(){
       ['TOTAL SUCURSAL', b.rTot, b.oTot, pctInt(b.rTot, b.oTot) + '%', Math.max(0, b.oTot - b.rTot)],
     ];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Avance_Sucursal');
-    const safeBr = String(b.branch || 'Sucursal').replace(/[^A-Za-z0-9_\-]+/g, '_').slice(0, 28);
-    XLSX.writeFile(wb, `Avance_${x.clientCode}_${safeBr}_${repDate.replace(/\//g, '-')}.xlsx`);
+    XLSX.writeFile(wb, `${buildDocFilename('AVA', `${x.clientCode}_${b.branch}`, repDate)}.xlsx`);
   }
   function computeDesgloseGroups() {
     const map = new Map<string, any[]>();
@@ -3572,7 +3698,7 @@ async function copyTxt(){
       ...computeDesgloseGroups().map((g) => [g.clientCode, g.clientName, g.state, g.bgp2w, g.bgp3w, g.advance, g.bgo, g.total]),
     ];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Desglose_BGP_BGO');
-    XLSX.writeFile(wb, `Desglose_BGP_BGO_RefaccionesMD_${repDate.replace(/\//g, '-')}.xlsx`);
+    XLSX.writeFile(wb, `${buildDocFilename('AVA', 'BGP_BGO', repDate)}.xlsx`);
   }
 
   /* ============================================================================
@@ -3621,7 +3747,7 @@ async function copyTxt(){
       subtitle: cliFilterLabel,
       badge: `${disp.length} CLIENTES`,
       reportDate: State.meta.venReportDate || undefined,
-      filenameBase: `Analisis_Cartera_${todayISO()}`,
+      filenameBase: buildDocFilename('CAR', 'GENERAL', State.meta.venReportDate || undefined),
       text: cliText,
       meta: [
         {label: 'Filtro Aplicado', value: cliFilterLabel},
@@ -3746,7 +3872,7 @@ async function copyTxt(){
         <textarea id="bulkCliArea" class="txa mono" style="min-height:130px;margin-bottom:8px">${esc(bulk)}</textarea>
         <div class="grid-2">
           <button class="btn btn-pri btn-sm" onclick="saveBulkClients()">💾 Guardar y Ordenar</button>
-          <button class="btn btn-sec btn-sm" onclick="restoreDefault63Clients()">↺ Restaurar 63</button>
+          <button class="btn btn-sec btn-sm" onclick="restoreDefault63Clients()">↺ Restaurar 3</button>
         </div>
       </div>
 
@@ -3842,12 +3968,12 @@ async function copyTxt(){
   }
   function restoreDefault63Clients() {
     State.clients = [...DEFAULT_CLIENTS];
-    State.meta.cliUpdated = 'Precargada (63 clientes)';
+    State.meta.cliUpdated = 'Precargada (3 clientes de ejemplo)';
     saveKey(LS_KEYS.CLIENTS, State.clients);
     saveKey(LS_KEYS.META, State.meta);
     updateTopBar();
     renderTabContent();
-    toast('Cartera restaurada a los 63 clientes base');
+    toast('Cartera restaurada a los 3 clientes de ejemplo');
   }
   function saveExtraCols() {
     State.meta.extraCob = (document.getElementById('extCob') as HTMLInputElement).value.trim() || 'Sucursal';
@@ -4355,7 +4481,7 @@ async function copyTxt(){
       title: 'Llave de Activación Autorizada',
       subtitle: 'Credencial de Acceso · MD SUITE MCL V5.0',
       badge: u,
-      filenameBase: `Llave_Activacion_${u}`,
+      filenameBase: buildDocFilename('LLA', u),
       text: msg,
       meta: [
         {label: 'Usuario Asignado', value: u},
@@ -4412,6 +4538,7 @@ async function copyTxt(){
     toggleSoundPref,
     submitLogin,
     startDemoSession,
+    dismissWelcomeCard,
     switchLoginView,
     togglePinVis,
     shareActivationRequest,
@@ -4438,6 +4565,9 @@ async function copyTxt(){
     exportMailTableXlsx,
     applyEnvFilter,
     updateExSingleResultsOnly,
+    updateExExpressResultOnly,
+    pickExExpressCode,
+    clearExExpressSearch,
     toggleExSingleListItem,
     removeExSingleListItem,
     clearExSingleList,

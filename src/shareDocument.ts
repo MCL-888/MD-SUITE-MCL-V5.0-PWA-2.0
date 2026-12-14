@@ -52,7 +52,57 @@ function sanitizeFilename(base: string) {
       .replace(/[\u0300-\u036f]/g, '')
       .replace(/[^A-Za-z0-9_\-]+/g, '_')
       .replace(/^_+|_+$/g, '')
-      .slice(0, 64) || 'Documento_RefaccionesMD'
+      .slice(0, 120) || 'Documento_RefaccionesMD'
+  );
+}
+
+const ES_SHORT_MONTHS = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+
+export function formatShortDateEs(input?: any): string {
+  if (input instanceof Date && !isNaN(input.getTime())) {
+    const d = String(input.getDate()).padStart(2, '0');
+    const m = ES_SHORT_MONTHS[input.getMonth()];
+    const y = String(input.getFullYear()).slice(-2);
+    return `${d}${m}${y}`;
+  }
+  const s = String(input || '').trim();
+  if (s) {
+    const iso = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+    if (iso) {
+      const mIdx = parseInt(iso[2], 10) - 1;
+      const d = parseInt(iso[3], 10);
+      if (mIdx >= 0 && mIdx < 12 && d >= 1 && d <= 31) {
+        return `${String(d).padStart(2, '0')}${ES_SHORT_MONTHS[mIdx]}${iso[1].slice(-2)}`;
+      }
+    }
+    const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
+    if (dmy) {
+      const d = parseInt(dmy[1], 10);
+      const mIdx = parseInt(dmy[2], 10) - 1;
+      const y = dmy[3].slice(-2);
+      if (mIdx >= 0 && mIdx < 12 && d >= 1 && d <= 31) {
+        return `${String(d).padStart(2, '0')}${ES_SHORT_MONTHS[mIdx]}${y}`;
+      }
+    }
+  }
+  const now = new Date();
+  return `${String(now.getDate()).padStart(2, '0')}${ES_SHORT_MONTHS[now.getMonth()]}${String(now.getFullYear()).slice(-2)}`;
+}
+
+function extractUserToken(userSignature: string): string {
+  const sig = String(userSignature || '').trim();
+  if (!sig) return 'LOCAL';
+  if (/demo/i.test(sig)) return 'DEMO';
+  const paren = sig.match(/\(([^)]+)\)\s*$/);
+  const raw = paren ? paren[1] : sig;
+  return (
+    raw
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9\-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 24) || 'LOCAL'
   );
 }
 
@@ -102,10 +152,11 @@ export function buildFallbackDocFromText(
   });
 
   const hasRows = rows.length > 0;
+  const fallbackCuenta = sanitizeFilename(title).toUpperCase().slice(0, 28) || 'GENERAL';
   return {
     title: docTitle,
     subtitle: 'Refacciones MD · Reporte Estructurado',
-    filenameBase: sanitizeFilename(title),
+    filenameBase: `DOC_${fallbackCuenta}_${formatShortDateEs()}_MD_${extractUserToken(userSignature)}`,
     text,
     userSignature,
     timestamp,

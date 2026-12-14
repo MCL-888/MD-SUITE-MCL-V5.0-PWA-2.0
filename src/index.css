@@ -173,12 +173,12 @@ button,input,select,textarea{font-family:inherit;color:inherit}
 .b-neutral{background:var(--surface-subtle);color:var(--muted);border:1px solid var(--border)}
 
 .seg-tabs{
-  display:flex;gap:4px;padding:4px;background:var(--surface-subtle);border:1px solid var(--border);
+  display:flex;flex-wrap:wrap;gap:4px;padding:4px;background:var(--surface-subtle);border:1px solid var(--border);
   border-radius:12px;margin-bottom:10px;
 }
 .seg-tab{
-  flex:1;min-height:40px;border:0;background:transparent;border-radius:9px;font-size:12.5px;font-weight:700;
-  color:var(--muted);cursor:pointer;padding:6px 8px;
+  flex:1 1 auto;min-height:40px;border:0;background:transparent;border-radius:9px;font-size:12.5px;font-weight:700;
+  color:var(--muted);cursor:pointer;padding:6px 10px;white-space:nowrap;
 }
 .seg-tab.active{background:var(--primary);color:#fff}
 
@@ -349,10 +349,82 @@ html[data-theme="dark"] .xmas-socket{fill:#64748B}
 .xmas-twinkle-4{animation:xmasTwinkle 3.1s ease-in-out infinite 2.0s}
 @media(prefers-reduced-motion:reduce){
   .xmas-twinkle-1,.xmas-twinkle-2,.xmas-twinkle-3,.xmas-twinkle-4{animation:none;opacity:.88}
-  html.md-xmas .xmas-hat,.xmas-hat-pom,.xmas-hat-spark{animation:none}
+  html.md-xmas .xmas-hat,.xmas-hat-pom,.xmas-hat-spark,.welcome-card,.welcome-progress-fill{animation:none}
+}
+
+/* Tarjeta Animada de Bienvenida Post-Login (2.5s) */
+.welcome-overlay{
+  position:fixed;inset:0;z-index:110;display:flex;align-items:center;justify-content:center;
+  padding:16px;background:rgba(2,8,20,.58);backdrop-filter:blur(4px);
+  opacity:1;transition:opacity .22s ease;
+}
+.welcome-overlay.closing{opacity:0;pointer-events:none}
+.welcome-card{
+  position:relative;overflow:hidden;width:100%;max-width:420px;
+  background:var(--surface);color:var(--text);
+  border:1px solid var(--border);border-radius:18px;
+  padding:20px 18px 18px 18px;
+  box-shadow:0 22px 52px rgba(9,30,58,.32);
+  animation:mdWelcomeIn .34s cubic-bezier(.16,1,.3,1) both;
+}
+.welcome-overlay.closing .welcome-card{
+  transform:translateY(8px) scale(.96);opacity:0;transition:transform .2s ease,opacity .2s ease;
+}
+.welcome-bar{
+  position:absolute;top:0;left:0;right:0;height:4px;
+  background:linear-gradient(90deg,#0B5ED7,#00B4D8,#16A34A);
+}
+html.md-xmas .welcome-card{
+  border-color:rgba(56,189,248,.42);
+}
+html.md-xmas .welcome-card .xmas-sparkles{opacity:.3}
+.welcome-close{
+  position:absolute;top:12px;right:12px;z-index:2;
+  width:32px;height:32px;border-radius:50%;border:1px solid var(--border);
+  background:var(--surface-subtle);color:var(--muted);cursor:pointer;
+  display:grid;place-items:center;font-size:13px;font-weight:700;
+}
+.welcome-close:hover{color:var(--text)}
+.welcome-head{
+  position:relative;z-index:1;display:flex;align-items:center;gap:14px;padding-right:26px;
+}
+.welcome-badge{
+  width:52px;height:52px;border-radius:14px;font-size:23px;
+}
+html.md-xmas .welcome-badge .xmas-hat{top:-13px;left:-10px;width:36px;height:29px}
+.welcome-meta{min-width:0;flex:1}
+.welcome-pill{
+  display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;
+  background:var(--cyan-soft);color:var(--primary);font-size:11px;font-weight:800;letter-spacing:.3px;
+}
+.welcome-title{
+  font-family:var(--font-head);font-weight:800;font-size:23px;line-height:1.12;
+  margin:5px 0 3px 0;color:var(--text);
+}
+.welcome-sub{
+  margin:0;font-size:13px;color:var(--muted);line-height:1.35;
+}
+.welcome-footer{
+  position:relative;z-index:1;display:flex;justify-content:flex-end;margin-top:14px;
+}
+.welcome-progress{
+  position:absolute;left:0;right:0;bottom:0;height:3.5px;background:var(--surface-subtle);overflow:hidden;
+}
+.welcome-progress-fill{
+  height:100%;width:100%;transform-origin:left center;
+  background:linear-gradient(90deg,var(--primary),var(--cyan));
+  animation:mdWelcomeProgress 2.5s linear forwards;
+}
+@keyframes mdWelcomeIn{
+  from{opacity:0;transform:translateY(14px) scale(.93)}
+  to{opacity:1;transform:translateY(0) scale(1)}
+}
+@keyframes mdWelcomeProgress{
+  from{transform:scaleX(1)}
+  to{transform:scaleX(0)}
 }
 
 @media print{
-  .no-print,.xmas-garland,.xmas-hat,.xmas-sparkles{display:none !important}
+  .no-print,.xmas-garland,.xmas-hat,.xmas-sparkles,.welcome-overlay{display:none !important}
   body{background:#fff}
 }

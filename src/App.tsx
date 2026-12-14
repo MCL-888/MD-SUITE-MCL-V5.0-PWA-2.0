@@ -352,7 +352,7 @@ export default function App() {
               title="Ir a Clientes"
             >
               <span className="dot"></span>
-              <span id="topClientsCount">63</span>
+              <span id="topClientsCount">3</span>
               <span className="show-wide" style={{fontWeight: 600, color: '#DBEAFE'}}>
                 clientes
               </span>
@@ -404,6 +404,58 @@ export default function App() {
         }}
       >
         <div id="modalBody" className="modal-card"></div>
+      </div>
+      <div
+        id="welcomeOverlay"
+        className="welcome-overlay hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="welcomeTitle"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) w().dismissWelcomeCard?.();
+        }}
+      >
+        <div id="welcomeCard" className="welcome-card">
+          <div className="welcome-bar" />
+          <div className="xmas-sparkles" aria-hidden="true"></div>
+          <button
+            type="button"
+            className="welcome-close"
+            onClick={() => w().dismissWelcomeCard?.()}
+            aria-label="Cerrar bienvenida"
+          >
+            ✕
+          </button>
+          <div className="welcome-head">
+            <div className="md-badge welcome-badge">
+              MD
+              <ChristmasHat idPrefix="welcome" />
+            </div>
+            <div className="welcome-meta">
+              <span id="welcomeRolePill" className="welcome-pill">
+                Sesión Iniciada
+              </span>
+              <h2 id="welcomeTitle" className="welcome-title">
+                ¡Bienvenido!
+              </h2>
+              <p id="welcomeSub" className="welcome-sub">
+                Refacciones MD · Todo listo para operar
+              </p>
+            </div>
+          </div>
+          <div className="welcome-footer">
+            <button
+              type="button"
+              className="btn btn-pri btn-sm"
+              onClick={() => w().dismissWelcomeCard?.()}
+            >
+              Cerrar
+            </button>
+          </div>
+          <div className="welcome-progress">
+            <div id="welcomeProgressFill" className="welcome-progress-fill" />
+          </div>
+        </div>
       </div>
       <div id="toastEl" className="toast hidden"></div>
       <OfflineIndicator />
