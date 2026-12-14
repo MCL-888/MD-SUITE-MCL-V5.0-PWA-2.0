@@ -39,6 +39,7 @@ jobs:
           }
           EOF
           npx cap add android
+          npx -y @capacitor/assets generate --android
           npx cap sync android
 
       - name: Compilar APK
