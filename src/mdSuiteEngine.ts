@@ -178,6 +178,7 @@ export function initMdSuite() {
     cobSearch: '',
     cobRes: null,
     cobExtraSheets: [],
+    cobSelectedKeys: new Set<string>(),
     mailPayMode: 'SINGLE',
     mailPaste: '',
     mailRes: null,
@@ -2626,10 +2627,58 @@ async function copyTxt(){
             : `<div style="margin-bottom:8px"><label class="field-lbl">Mes (YYYY-MM)</label><input class="inp" type="month" value="${esc(State.cobMonth)}" onchange="State.cobMonth=this.value"/></div>`;
 
       const res = State.cobRes;
+      const selDocs = getSelectedCobDocs(State.receivables);
+      const selInView = res && res.allFiltered.length ? getSelectedCobDocs(res.allFiltered).length : 0;
+      const selSummary = selDocs.length ? buildCobGroupedSummary(selDocs) : null;
+      const allSelected = !!(res && res.allFiltered.length && selInView === res.allFiltered.length);
+
+      const selBarHtml =
+        res && res.allFiltered.length
+          ? `<div class="cob-sel-toolbar">
+              <div><b>Selección de entregas:</b> <span style="color:var(--primary);font-weight:800">${selInView}</span> de ${res.allFiltered.length}${selDocs.length > selInView ? ` <span style="color:var(--muted)">(${selDocs.length} acum.)</span>` : ''}</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button type="button" class="btn btn-sec btn-sm" onclick="selectAllCobDocs(${!allSelected}, true)">${allSelected ? '☐ Quitar vista' : '☑ Seleccionar todo'}</button>
+                ${selDocs.length ? `<button type="button" class="btn btn-sec btn-sm" onclick="selectAllCobDocs(false)">✕ Limpiar</button>` : ''}
+              </div>
+            </div>`
+          : '';
+
+      const selExportCardHtml =
+        selSummary
+          ? `<div class="card purple">
+              <div class="sec-head" style="margin-bottom:4px">
+                <div>
+                  <h3 class="sec-title">EXPORTACIÓN SELECCIONADA</h3>
+                  <div style="font-size:11.5px;color:var(--muted)">${selSummary.totalDocs} ${selSummary.totalDocs === 1 ? 'entrega' : 'entregas'} · ${selSummary.groups.length} ${selSummary.groups.length === 1 ? 'cliente' : 'clientes'}</div>
+                </div>
+                <span class="badge b-ok">Total: ${money(selSummary.totalAmount)}</span>
+              </div>
+              ${
+                selSummary.totalDocs > 1
+                  ? `<div class="cob-sel-preview">
+                      ${selSummary.groups
+                        .map(
+                          (g: any) => `<div class="cob-sel-preview-row">
+                            <div style="min-width:0"><span class="mono" style="font-weight:800;color:var(--primary)">${esc(g.code)}</span> · <span style="font-weight:600">${esc(g.name)}</span> <span style="color:var(--muted)">(${g.docs.length} ${g.docs.length === 1 ? 'doc' : 'docs'})</span></div>
+                            <b class="num" style="white-space:nowrap">${money(g.total)}</b>
+                          </div>`,
+                        )
+                        .join('')}
+                    </div>`
+                  : ''
+              }
+              <div class="grid-3">
+                <button type="button" class="btn btn-sec btn-sm" onclick="exportCobSelectedXlsx()">⬇️ .xlsx</button>
+                <button type="button" class="btn btn-pri btn-sm" onclick="openCobSelectedMailModal()">📊 Correo</button>
+                <button type="button" class="btn btn-green btn-sm" onclick="shareCobSelected()">📤 Compartir</button>
+              </div>
+            </div>`
+          : '';
+
       const resHtml = !res
-        ? `<div class="empty-box">Configura tus filtros y pulsa <b>Aplicar Filtro y Generar</b>.</div>`
+        ? `${selExportCardHtml}<div class="empty-box">Configura tus filtros y pulsa <b>Aplicar Filtro y Generar</b>.</div>`
         : !res.allFiltered.length
-          ? `<div class="empty-box">No hay documentos para tus clientes con ese filtro.</div>`
+          ? `${selExportCardHtml}<div class="empty-box">No hay documentos para tus clientes con ese filtro.</div>`
           : `
           <div class="kpi-row">
             <div class="kpi-box"><div class="kpi-val">${res.grouped.length}</div><div class="kpi-lbl">Clientes</div></div>
@@ -2641,34 +2690,57 @@ async function copyTxt(){
             <button class="btn btn-pri btn-sm" onclick="addCobExtraSheet()">+ Hoja Nueva</button>
           </div>
           ${State.cobExtraSheets.length ? `<div class="chip-scroll">${State.cobExtraSheets.map((s: any, i: number) => `<button class="chip active" data-idx="${i}" onclick="State.cobExtraSheets.splice(Number(this.dataset.idx),1);renderTabContent()">${esc(s.tabName)} ✕</button>`).join('')}</div>` : ''}
-          <div class="grid-2" style="margin-bottom:10px">
+          <div class="grid-2" style="margin-bottom:8px">
             <button class="btn btn-pri btn-sm" onclick="openCobMailTableModal(-1)">📊 Tabla p/ Correo</button>
             <button class="btn btn-green btn-sm" onclick="shareViaSystemMenu(State.cobRes.allWaText,'Documentos por cobrar',State.cobRes.allDoc)">📤 Compartir Listado</button>
           </div>
+          ${selBarHtml}
+          ${selExportCardHtml}
           ${res.grouped
-            .map(
-              (g: any, gi: number) => `<div class="card">
+            .map((g: any, gi: number) => {
+              const clientSelCount = g.docs.filter((d: any) => State.cobSelectedKeys.has(cobDocKey(d))).length;
+              const cliBtnCls = clientSelCount === g.docs.length ? 'all' : clientSelCount > 0 ? 'part' : '';
+              const cliBtnLabel =
+                clientSelCount === g.docs.length
+                  ? `✓ ${g.docs.length}/${g.docs.length}`
+                  : clientSelCount > 0
+                    ? `☑ ${clientSelCount}/${g.docs.length}`
+                    : `☐ Seleccionar`;
+              return `<div class="card">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
-              <div><span class="mono" style="font-weight:800;color:var(--primary)">${esc(g.code)}</span><div style="font-weight:700">${esc(g.name)}</div><div style="font-size:11.5px;color:var(--muted)">${g.docs.length} doc(s) · Más antiguo a más nuevo</div></div>
-              <div class="head-font" style="font-weight:800;font-size:20px;color:var(--primary)">${money(g.total)}</div>
+              <div style="min-width:0">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <span class="mono" style="font-weight:800;color:var(--primary)">${esc(g.code)}</span>
+                  <button type="button" class="cob-cli-chk-btn ${cliBtnCls}" onclick="toggleCobClientSelection(${gi})">${cliBtnLabel}</button>
+                </div>
+                <div style="font-weight:700;margin-top:2px">${esc(g.name)}</div>
+                <div style="font-size:11.5px;color:var(--muted)">${g.docs.length} doc(s) · Más antiguo a más nuevo</div>
+              </div>
+              <div class="head-font" style="font-weight:800;font-size:20px;color:var(--primary);white-space:nowrap">${money(g.total)}</div>
             </div>
             ${g.docs
-              .map(
-                (d: any) => `<div class="divider"></div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-              <div><b>${esc(d.docNumber)}</b> <span style="font-size:12px;color:var(--muted)">· ${esc(d.docDate)}</span>
-                ${d.reference ? `<div class="mono" style="font-size:11.5px;color:${/^MDVOR/i.test(d.reference) ? 'var(--mdvor);font-weight:800' : 'var(--muted)'}">${/^MDVOR/i.test(d.reference) ? esc(d.reference) : 'Ref: ' + esc(d.reference)}</div>` : ''}
-                ${extraBadgeHtml(d.extraCols)}
+              .map((d: any) => {
+                const dKey = cobDocKey(d);
+                const isSel = State.cobSelectedKeys.has(dKey);
+                return `<div class="divider"></div><label class="cob-doc-row ${isSel ? 'selected' : ''}">
+              <div class="cob-doc-left">
+                <input type="checkbox" class="cob-chk" ${isSel ? 'checked' : ''} data-key="${esc(dKey)}" onchange="toggleCobDocSelection(this.dataset.key)"/>
+                <div style="min-width:0">
+                  <div><b>${esc(d.docNumber)}</b> <span style="font-size:11px;color:var(--muted)">(${esc(d.serie)})</span> <span style="font-size:12px;color:var(--muted)">· ${formatDMY(d.docDate)}</span></div>
+                  ${d.reference ? `<div class="mono" style="font-size:11.5px;color:${/^MDVOR/i.test(d.reference) ? 'var(--mdvor);font-weight:800' : 'var(--muted)'}">${/^MDVOR/i.test(d.reference) ? esc(d.reference) : 'Ref: ' + esc(d.reference)}</div>` : ''}
+                  ${extraBadgeHtml(d.extraCols)}
+                </div>
               </div>
-              <b>${money(d.amount)}</b>
-            </div>`,
-              )
+              <b class="num" style="white-space:nowrap">${money(d.amount)}</b>
+            </label>`;
+              })
               .join('')}
             <div class="grid-2" style="margin-top:10px">
               <button class="btn btn-sec btn-sm" onclick="openCobMailTableModal(${gi})">📊 Tabla</button>
               <button class="btn btn-green btn-sm" data-code="${esc(g.code)}" onclick="shareViaSystemMenu(State.cobRes.grouped[${gi}].waText,'Cobranza · '+this.dataset.code,State.cobRes.grouped[${gi}].doc)">📤 Compartir</button>
             </div>
-          </div>`,
-            )
+          </div>`;
+            })
             .join('')}`;
 
       return (
@@ -2687,7 +2759,7 @@ async function copyTxt(){
                 ${['ENTREFAC', 'ALL', 'ENTREGA', 'ENTKTM'].map((s) => `<option value="${s}" ${State.cobSerie === s ? 'selected' : ''}>${s === 'ALL' ? 'Todas' : s}</option>`).join('')}
               </select>
             </div>
-            <div><label class="field-lbl">Cliente</label><input class="inp" placeholder="Cód/Nombre" value="${esc(State.cobSearch)}" oninput="State.cobSearch=this.value"/></div>
+            <div><label class="field-lbl">Cliente / Entrega</label><input class="inp" placeholder="Cód, Nombre o Nº Doc" value="${esc(State.cobSearch)}" oninput="State.cobSearch=this.value"/></div>
           </div>
           <button class="btn btn-pri" style="width:100%" onclick="runCobFilter()">Aplicar Filtro y Generar</button>
         </div>
@@ -2738,6 +2810,301 @@ async function copyTxt(){
     );
   }
 
+  function cobDocKey(d: any): string {
+    return `${String(d.serie || '').trim()}|${String(d.docNumber || '').trim()}|${String(d.clientCode || '').trim()}|${String(d.docDate || '').trim()}|${Number(d.amount || 0).toFixed(2)}`;
+  }
+  function getSelectedCobDocs(allDocs: any[]): any[] {
+    if (!State.cobSelectedKeys || !State.cobSelectedKeys.size) return [];
+    return allDocs.filter((d: any) => State.cobSelectedKeys.has(cobDocKey(d)));
+  }
+  function preserveScrollRender() {
+    const scrollEl = document.getElementById('tabContent');
+    const prevTop = scrollEl ? scrollEl.scrollTop : 0;
+    renderTabContent();
+    if (scrollEl) scrollEl.scrollTop = prevTop;
+  }
+  function toggleCobDocSelection(key: string) {
+    if (!key) return;
+    if (State.cobSelectedKeys.has(key)) State.cobSelectedKeys.delete(key);
+    else State.cobSelectedKeys.add(key);
+    preserveScrollRender();
+  }
+  function toggleCobClientSelection(grpIdx: number) {
+    const g = State.cobRes?.grouped?.[grpIdx];
+    if (!g || !g.docs?.length) return;
+    const keys = g.docs.map((d: any) => cobDocKey(d));
+    const allSelected = keys.every((k: string) => State.cobSelectedKeys.has(k));
+    keys.forEach((k: string) => {
+      if (allSelected) State.cobSelectedKeys.delete(k);
+      else State.cobSelectedKeys.add(k);
+    });
+    preserveScrollRender();
+  }
+  function selectAllCobDocs(selectAll: boolean, viewOnly = false) {
+    if (!selectAll) {
+      if (viewOnly && State.cobRes?.allFiltered?.length) {
+        State.cobRes.allFiltered.forEach((d: any) => State.cobSelectedKeys.delete(cobDocKey(d)));
+      } else {
+        State.cobSelectedKeys.clear();
+      }
+      preserveScrollRender();
+      return;
+    }
+    if (!State.cobRes || !State.cobRes.allFiltered?.length) return;
+    State.cobRes.allFiltered.forEach((d: any) => State.cobSelectedKeys.add(cobDocKey(d)));
+    preserveScrollRender();
+  }
+  function buildCobGroupedSummary(docs: any[]) {
+    const cMap = new Map<string, string>(State.clients.map((c: any) => [c.code.toUpperCase(), c.name]));
+    const sorted = [...docs].sort(
+      (a: any, b: any) =>
+        (a.clientCode || '').localeCompare(b.clientCode || '') ||
+        (a.docDate || '9999').localeCompare(b.docDate || '9999') ||
+        (a.docNumber || '').localeCompare(b.docNumber || ''),
+    );
+    const gMap = new Map<string, any[]>();
+    sorted.forEach((d: any) => {
+      if (!gMap.has(d.clientCode)) gMap.set(d.clientCode, []);
+      gMap.get(d.clientCode)!.push(d);
+    });
+    const groups = Array.from(gMap.entries()).map(([code, gDocs]) => ({
+      code,
+      name: cMap.get(code) || gDocs[0]?.clientName || '',
+      docs: gDocs,
+      total: gDocs.reduce((s: number, d: any) => s + Number(d.amount || 0), 0),
+    }));
+    const totalDocs = sorted.length;
+    const totalAmount = groups.reduce((s, g) => s + g.total, 0);
+    const isMultiClient = groups.length > 1;
+    const isMultiDoc = totalDocs > 1;
+
+    const mailHdrs = ['Código de cliente', 'Nombre del cliente', 'Serie', 'Nº documento', 'Fecha de documento', 'Importe', 'Referencia'];
+    const thStyle = 'background:#091E3A;color:#FFFFFF;padding:8px 10px;border:1px solid #1D375A;font-family:Arial,sans-serif;font-size:12px;font-weight:700;white-space:nowrap;';
+    const tdStyle = 'padding:7px 10px;border:1px solid #D8E2EE;font-family:Arial,sans-serif;font-size:12px;color:#10223B;white-space:nowrap;';
+    const previewHeadersHtml = mailHdrs
+      .map((h, i) => {
+        const cls = [i === 0 || i === 4 ? 'th-clip' : '', i === 5 ? 'num' : ''].filter(Boolean).join(' ');
+        return `<th${cls ? ` class="${cls}"` : ''} title="${esc(h)}">${esc(h)}</th>`;
+      })
+      .join('');
+
+    const previewBodyParts: string[] = [];
+    const emailBodyParts: string[] = [];
+    const plainLines: string[] = [mailHdrs.join('\t')];
+    const mailRows: string[][] = [];
+    const mailExcelRows: any[][] = [];
+    const shareRows: string[][] = [];
+
+    const detailAoA: any[][] = [
+      ['Exportación Seleccionada de Documentos de Entrega'],
+      [`Clientes: ${groups.length} · Entregas seleccionadas: ${totalDocs} · Total General: ${money(totalAmount)}`],
+      [],
+      ['Código de cliente', 'Nombre del cliente', 'Serie', 'Nº documento', 'Fecha de documento', 'Fecha de vencimiento', 'Importe', 'Referencia', 'Clase de documento', 'Asesor', 'Proforma'],
+    ];
+    const summaryAoA: any[][] = [
+      ['Resumen Agrupado por Cliente (Entregas Seleccionadas)'],
+      [`Total Clientes: ${groups.length} · Total Entregas: ${totalDocs}`],
+      [],
+      ['Código de cliente', 'Nombre del cliente', 'Documentos de entrega', 'Cant. Entregas', 'Total por Cobrar'],
+    ];
+
+    let rowStripe = 0;
+    groups.forEach((g) => {
+      g.docs.forEach((d: any) => {
+        const docFmtDate = formatDMY(d.docDate);
+        const rowArr = [g.code, g.name, d.serie, d.docNumber, docFmtDate, money(d.amount), d.reference || ''];
+        mailRows.push(rowArr);
+        mailExcelRows.push([g.code, g.name, d.serie, d.docNumber, docFmtDate, d.amount, d.reference || '']);
+        shareRows.push([d.serie, d.docNumber, `${g.code} · ${g.name}`, docFmtDate, d.reference || '—', money(d.amount)]);
+
+        previewBodyParts.push(`<tr>${rowArr.map((c, ci) => `<td class="${ci === 5 ? 'num' : ''}">${esc(c)}</td>`).join('')}</tr>`);
+        const rowBg = rowStripe % 2 === 1 ? 'background:#F6F8FB;' : 'background:#FFFFFF;';
+        rowStripe++;
+        emailBodyParts.push(
+          `<tr>${rowArr
+            .map((c, ci) => `<td style="${tdStyle}${rowBg}${ci === 5 ? 'text-align:right;font-weight:600;' : 'text-align:left;'}">${esc(c)}</td>`)
+            .join('')}</tr>`,
+        );
+        plainLines.push(rowArr.join('\t'));
+
+        detailAoA.push([
+          g.code,
+          g.name,
+          d.serie,
+          d.docNumber,
+          docFmtDate,
+          d.dueDate,
+          d.amount,
+          d.reference,
+          d.docClass,
+          d.advisor,
+          d.proforma,
+        ]);
+      });
+
+      if (isMultiClient) {
+        const subLbl = `SUBTOTAL ${g.code} (${g.docs.length} ${g.docs.length === 1 ? 'entrega' : 'entregas'})`;
+        previewBodyParts.push(
+          `<tr class="md-sub-row"><td colspan="5" class="num">${esc(subLbl)}</td><td class="num">${money(g.total)}</td><td>${esc(g.name)}</td></tr>`,
+        );
+        emailBodyParts.push(
+          `<tr><td colspan="5" style="${tdStyle}background:#E0F2FE;color:#0847A6;font-weight:700;text-align:right;">${esc(subLbl)}</td><td style="${tdStyle}background:#E0F2FE;color:#0847A6;font-weight:700;text-align:right;">${money(g.total)}</td><td style="${tdStyle}background:#E0F2FE;color:#0847A6;">${esc(g.name)}</td></tr>`,
+        );
+        plainLines.push(`\t\t\t\t${subLbl}\t${money(g.total)}\t${g.name}`);
+        shareRows.push(['—', `SUBTOTAL (${g.docs.length})`, `${g.code} · ${g.name}`, '', 'Agrupado', money(g.total)]);
+        detailAoA.push(['', '', '', subLbl, '', '', g.total, g.name]);
+      }
+
+      summaryAoA.push([g.code, g.name, g.docs.map((d: any) => `${d.serie} ${d.docNumber}`).join(', '), g.docs.length, g.total]);
+    });
+
+    const footerLabel = isMultiClient
+      ? `TOTAL GENERAL (${totalDocs} ${totalDocs === 1 ? 'ENTREGA' : 'ENTREGAS'} · ${groups.length} CLIENTES)`
+      : isMultiDoc
+        ? `TOTAL AGRUPADO (${totalDocs} ENTREGAS)`
+        : 'TOTAL ENTREGA SELECCIONADA';
+
+    detailAoA.push(['', '', '', footerLabel, '', '', totalAmount]);
+    detailAoA.push([], [`Generado: ${nowStamp()} · Usuario: ${activeUserSignature()}`]);
+    summaryAoA.push(['', 'TOTAL GENERAL', '', totalDocs, totalAmount]);
+    summaryAoA.push([], [`Generado: ${nowStamp()} · Usuario: ${activeUserSignature()}`]);
+    plainLines.push(`\t\t\t\t${footerLabel}\t${money(totalAmount)}`);
+
+    const previewHtmlTable = `<table class="md-table md-mail-table"><thead><tr>${previewHeadersHtml}</tr></thead><tbody>${previewBodyParts.join('')}</tbody><tfoot><tr><td colspan="5" class="num">${esc(footerLabel)}</td><td class="num">${money(totalAmount)}</td><td></td></tr></tfoot></table>`;
+    const emailHtmlTable = `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px;border:1px solid #CBD5E1;"><thead><tr>${mailHdrs.map((h, i) => `<th style="${thStyle}text-align:${i === 5 ? 'right' : 'left'};">${esc(h)}</th>`).join('')}</tr></thead><tbody>${emailBodyParts.join('')}</tbody><tfoot><tr><td colspan="5" style="${tdStyle}background:#E0F2FE;font-weight:800;text-align:right;">${esc(footerLabel)}</td><td style="${tdStyle}background:#E0F2FE;font-weight:800;text-align:right;">${money(totalAmount)}</td><td style="${tdStyle}background:#E0F2FE;"></td></tr></tfoot></table>`;
+    const plainText = plainLines.join('\n');
+
+    const waText =
+      `*Entregas seleccionadas por cobrar · Refacciones MD*\n` +
+      `Clientes: *${groups.length}* · Entregas: *${totalDocs}* · Total: *${money(totalAmount)}*\n\n` +
+      groups
+        .map((g) => {
+          const head = `*${g.code} - ${g.name}*`;
+          const lines = g.docs
+            .map((d: any) => `• ${d.serie} *${d.docNumber}* (${formatDMY(d.docDate)}${d.reference ? ` | Ref: ${d.reference}` : ''}): ${money(d.amount)}`)
+            .join('\n');
+          const sub = isMultiClient || g.docs.length > 1 ? `\nSubtotal cliente: *${money(g.total)}*` : '';
+          return `${head}\n${lines}${sub}`;
+        })
+        .join('\n\n');
+
+    const excelSheets: {name: string; rows: any[][]}[] = [{name: 'Detalle Agrupado', rows: detailAoA}];
+    if (isMultiDoc) excelSheets.push({name: 'Resumen por Cliente', rows: summaryAoA});
+
+    const singleCli = groups.length === 1 ? groups[0] : null;
+    const doc: ShareDocPayload = {
+      title: totalDocs === 1 ? 'Documento de Entrega por Cobrar' : 'Entregas Seleccionadas por Cobrar',
+      subtitle: singleCli ? `${singleCli.code} · ${singleCli.name}` : `${groups.length} clientes · ${totalDocs} entregas agrupadas`,
+      badge: `${totalDocs} ${totalDocs === 1 ? 'ENTREGA' : 'ENTREGAS'}`,
+      filenameBase: buildDocFilename('COB', singleCli ? `${singleCli.code}_SEL` : 'SELECCION'),
+      text: waText,
+      meta: [
+        {label: 'Selección', value: singleCli ? `${singleCli.code} - ${singleCli.name}` : `${groups.length} clientes agrupados`},
+        {label: 'Entregas incluidas', value: String(totalDocs)},
+      ],
+      kpis: [
+        {label: 'Clientes', value: String(groups.length), tone: 'primary'},
+        {label: 'Entregas', value: String(totalDocs), tone: 'cyan'},
+        {label: 'Total General', value: money(totalAmount), tone: 'green'},
+      ],
+      columns: [
+        {header: 'Serie', align: 'left', widthWeight: 13},
+        {header: 'Nº Doc', align: 'left', widthWeight: 14, mono: true},
+        {header: 'Cliente', align: 'left', widthWeight: 33},
+        {header: 'Fecha', align: 'center', widthWeight: 13},
+        {header: 'Referencia', align: 'left', widthWeight: 13, mono: true},
+        {header: 'Importe', align: 'right', widthWeight: 14},
+      ],
+      rows: shareRows,
+      totalRow: {label: footerLabel, value: money(totalAmount)},
+      note: isMultiClient ? 'Documentos agrupados por cliente con subtotal individual y total general.' : 'Documentos seleccionados ordenados cronológicamente.',
+      excelSheets,
+    };
+
+    const pasteLines = sorted.map((d: any) =>
+      [d.clientCode, cMap.get(d.clientCode) || d.clientName, d.serie, d.docNumber, formatDMY(d.docDate), money(d.amount), d.reference || ''].join('\t'),
+    );
+
+    return {
+      groups,
+      sorted,
+      totalDocs,
+      totalAmount,
+      isMultiClient,
+      isMultiDoc,
+      detailAoA,
+      summaryAoA,
+      excelSheets,
+      previewHtmlTable,
+      emailHtmlTable,
+      plainText,
+      footerLabel,
+      mailRes: {
+        rows: mailRows,
+        excelRows: mailExcelRows,
+        footerLabel,
+        total: totalAmount,
+        htmlTable: previewHtmlTable,
+        emailHtmlTable,
+        plainText,
+        hdrs: mailHdrs,
+      },
+      pasteText: pasteLines.join('\n'),
+      waText,
+      doc,
+    };
+  }
+  async function exportCobSelectedXlsx() {
+    const selDocs = getSelectedCobDocs(State.receivables);
+    if (!selDocs.length) return toast('Selecciona al menos un documento de entrega');
+    const summary = buildCobGroupedSummary(selDocs);
+    const xlsxLib = await loadXlsxLib().catch(() => null);
+    if (!xlsxLib) return toast('No se pudo cargar el módulo Excel');
+    const wb = xlsxLib.utils.book_new();
+    summary.excelSheets.forEach((sh) => {
+      xlsxLib.utils.book_append_sheet(wb, xlsxLib.utils.aoa_to_sheet(sh.rows), sh.name.slice(0, 31));
+    });
+    const suffix = summary.groups.length === 1 ? `${summary.groups[0].code}_SEL` : 'SELECCION';
+    await saveWorkbookXlsx(wb, `${buildDocFilename('COB', suffix)}.xlsx`, xlsxLib);
+  }
+  function openCobSelectedMailModal() {
+    const selDocs = getSelectedCobDocs(State.receivables);
+    if (!selDocs.length) return toast('Selecciona al menos un documento de entrega');
+    const summary = buildCobGroupedSummary(selDocs);
+    (window as any)._tmpMailHtml = summary.emailHtmlTable;
+    (window as any)._tmpMailPlain = summary.plainText;
+    openModal(`<div class="sec-head">
+        <div>
+          <h3 class="sec-title">Tabla p/ Correo · Selección (${summary.totalDocs})</h3>
+          <div style="font-size:11.5px;color:var(--muted)">${summary.groups.length} ${summary.groups.length === 1 ? 'cliente' : 'clientes'} · Total ${money(summary.totalAmount)}</div>
+        </div>
+        <button class="btn btn-sec btn-sm" onclick="closeModal()">✕</button>
+      </div>
+      <div class="tbl-wrap" style="margin-bottom:10px">${summary.previewHtmlTable}</div>
+      <div class="grid-2" style="margin-bottom:8px">
+        <button class="btn btn-pri btn-sm" onclick="copyHtmlTable(window._tmpMailPlain, window._tmpMailHtml)">📋 Copiar p/ Correo</button>
+        <button class="btn btn-sec btn-sm" onclick="exportCobSelectedXlsx()">⬇️ Guardar .xlsx</button>
+      </div>
+      <button class="btn btn-purple btn-sm" style="width:100%" onclick="sendCobSelectionToMailTab()">📝 Abrir en pestaña Tabla para Correo</button>`);
+  }
+  function sendCobSelectionToMailTab() {
+    const selDocs = getSelectedCobDocs(State.receivables);
+    if (!selDocs.length) return toast('Selecciona al menos un documento');
+    const summary = buildCobGroupedSummary(selDocs);
+    State.mailPaste = summary.pasteText;
+    State.mailRes = summary.mailRes;
+    State.cobSub = 'CORREO';
+    closeModal();
+    renderTabContent();
+    toast(`${summary.totalDocs} entrega(s) cargadas en Tabla para Correo`);
+  }
+  function shareCobSelected() {
+    const selDocs = getSelectedCobDocs(State.receivables);
+    if (!selDocs.length) return toast('Selecciona al menos un documento de entrega');
+    const summary = buildCobGroupedSummary(selDocs);
+    const title = summary.groups.length === 1 ? `Cobranza · ${summary.groups[0].code}` : `Cobranza · ${summary.totalDocs} entregas`;
+    shareViaSystemMenu(summary.waText, title, summary.doc);
+  }
   function addCobDays() {
     const a = State.cobStart;
     const b = State.cobEnd || a;
@@ -2759,7 +3126,10 @@ async function copyTxt(){
   }
   function runCobFilter() {
     const cMap = new Map<string, string>(State.clients.map((c: any) => [c.code.toUpperCase(), c.name]));
-    const q = norm(State.cobSearch);
+    const rawSearch = String(State.cobSearch || '').trim();
+    const searchTokens = rawSearch.includes(',') || rawSearch.includes(';')
+      ? rawSearch.split(/[,;]+/).map((t) => norm(t)).filter(Boolean)
+      : rawSearch ? [norm(rawSearch)] : [];
     const days = new Set<string>(State.cobDays);
     if (State.cobPeriod === 'DAY' && !days.size && State.cobStart) days.add(State.cobStart);
     const filtered = State.receivables
@@ -2768,10 +3138,18 @@ async function copyTxt(){
         if (State.cobSerie !== 'ALL' && r.serie.toUpperCase() !== State.cobSerie) return false;
         if (State.cobPeriod === 'DAY' && days.size && !days.has(r.docDate)) return false;
         if (State.cobPeriod === 'MONTH' && State.cobMonth && !r.docDate.startsWith(State.cobMonth)) return false;
-        if (q && !norm(`${r.clientCode} ${r.clientName} ${cMap.get(r.clientCode) || ''}`).includes(q)) return false;
+        if (searchTokens.length) {
+          const hay = norm(`${r.clientCode} ${r.clientName} ${cMap.get(r.clientCode) || ''} ${r.docNumber} ${r.reference || ''}`);
+          if (!searchTokens.some((tok) => hay.includes(tok))) return false;
+        }
         return true;
       })
       .sort((a: any, b: any) => (a.docDate || '9999').localeCompare(b.docDate || '9999') || a.docNumber.localeCompare(b.docNumber));
+
+    const validKeys = new Set<string>(State.receivables.map((d: any) => cobDocKey(d)));
+    State.cobSelectedKeys.forEach((k: string) => {
+      if (!validKeys.has(k)) State.cobSelectedKeys.delete(k);
+    });
 
     const gMap = new Map<string, any[]>();
     filtered.forEach((r: any) => {
@@ -2883,15 +3261,11 @@ async function copyTxt(){
   function openCobMailTableModal(grpIdx: number) {
     const rows = grpIdx === -1 ? State.cobRes.allFiltered : State.cobRes.grouped[grpIdx].docs;
     const lbl = grpIdx === -1 ? 'Concentrado' : State.cobRes.grouped[grpIdx].code;
-    const total = rows.reduce((s: number, d: any) => s + d.amount, 0);
-    const tblHtml =
-      `<table class="md-table"><thead><tr><th>Serie</th><th>Entrega</th><th>Cliente</th><th>Fecha</th><th>Referencia</th><th class="num">Monto</th></tr></thead><tbody>` +
-      rows.map((r: any) => `<tr><td>${esc(r.serie)}</td><td><b>${esc(r.docNumber)}</b></td><td>${esc(r.clientCode)} · ${esc(r.clientName)}</td><td>${esc(r.docDate)}</td><td>${esc(r.reference)}</td><td class="num"><b>${money(r.amount)}</b></td></tr>`).join('') +
-      `</tbody><tfoot><tr><td colspan="5" class="num"><b>TOTAL</b></td><td class="num"><b>${money(total)}</b></td></tr></tfoot></table>`;
-    (window as any)._tmpMailHtml = tblHtml;
-    (window as any)._tmpMailPlain = rows.map((r: any) => `${r.serie}\t${r.docNumber}\t${r.clientCode} - ${r.clientName}\t${r.docDate}\t${r.reference}\t${money(r.amount)}`).join('\n');
+    const summary = buildCobGroupedSummary(rows);
+    (window as any)._tmpMailHtml = summary.emailHtmlTable;
+    (window as any)._tmpMailPlain = summary.plainText;
     openModal(`<div class="sec-head"><h3 class="sec-title">Tabla para Correo · ${esc(lbl)}</h3><button class="btn btn-sec btn-sm" onclick="closeModal()">✕</button></div>
-      <div class="tbl-wrap" style="margin-bottom:10px">${tblHtml}</div>
+      <div class="tbl-wrap" style="margin-bottom:10px">${summary.previewHtmlTable}</div>
       <button class="btn btn-pri" style="width:100%" onclick="copyHtmlTable(window._tmpMailPlain, window._tmpMailHtml)">📋 Copiar Tabla para Correo</button>`);
   }
   function buildMailTable() {
@@ -4159,6 +4533,7 @@ async function copyTxt(){
     State.exSingleList = [];
     State.cobRes = null;
     State.cobExtraSheets = [];
+    State.cobSelectedKeys.clear();
     State.mailRes = null;
     State.envApplied = false;
     State.envGroups = [];
@@ -4246,6 +4621,7 @@ async function copyTxt(){
         }
         State.receivables = rows;
         State.cobRes = null;
+        State.cobSelectedKeys.clear();
         State.meta.cobMeta = `${file.name} · ${rows.length} docs · Act. ${stamp}`;
         State.meta.cobHub = `Cargado · ${file.name} (${rows.length} docs)`;
         saveKey(LS_KEYS.RECEIVABLES, rows);
@@ -4718,6 +5094,13 @@ async function copyTxt(){
     downloadStandalonePublicHtml,
     addCobDays,
     runCobFilter,
+    toggleCobDocSelection,
+    toggleCobClientSelection,
+    selectAllCobDocs,
+    exportCobSelectedXlsx,
+    openCobSelectedMailModal,
+    sendCobSelectionToMailTab,
+    shareCobSelected,
     addCobExtraSheet,
     exportCobConcentradoXlsx,
     openCobMailTableModal,
