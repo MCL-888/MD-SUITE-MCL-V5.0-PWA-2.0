@@ -17,7 +17,7 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
           id: './',
-          name: 'MD SUITE MCL V5.0 · Refacciones MD',
+          name: 'MD SUITE MCL V5.1 · Refacciones MD',
           short_name: 'MD Suite',
           description:
             'Suite operativa offline para existencias, cobranza, envíos, ventas y cartera de Refacciones MD.',

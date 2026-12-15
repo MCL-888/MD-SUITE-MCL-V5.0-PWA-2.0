@@ -1,5 +1,5 @@
 /* ============================================================================
-   MD SUITE MCL V5.0 - MOTOR LOCAL / OFFLINE PARA NAVEGADOR Y PWA iOS SAFARI
+   MD SUITE MCL V5.1 - MOTOR LOCAL / OFFLINE PARA NAVEGADOR Y PWA iOS SAFARI
 ============================================================================ */
 
 import {
@@ -2697,16 +2697,27 @@ async function copyTxt(){
     }
 
     const mr = State.mailRes;
+    const hasPaste = !!String(State.mailPaste || '').trim();
     return (
       header +
       `
       <div class="card purple">
-        <div class="sec-head"><h3 class="sec-title">Tabla limpia para Outlook / Gmail</h3><span class="badge b-info">Sin Fecha vencimiento</span></div>
+        <div class="sec-head" style="margin-bottom:4px">
+          <h3 class="sec-title">TABLA LIMPIA PARA OUTLOOK / GMAIL</h3>
+          <span class="badge b-info">Sin Fecha vencimiento</span>
+        </div>
+        <p style="font-size:12.5px;color:var(--muted);margin:0 0 12px 0;line-height:1.4">
+          Pega filas tabuladas desde Excel (sin encabezados). Se omite automáticamente Fecha de vencimiento y se formatea según la modalidad de pago.
+        </p>
+        <label class="field-lbl">Modalidad de pago</label>
         <div class="seg-tabs">
           <button class="seg-tab ${State.mailPayMode === 'SINGLE' ? 'active' : ''}" onclick="State.mailPayMode='SINGLE';if(State.mailPaste)buildMailTable();else renderTabContent()">Un solo pago (varias entregas)</button>
           <button class="seg-tab ${State.mailPayMode === 'PER_DOC' ? 'active' : ''}" onclick="State.mailPayMode='PER_DOC';if(State.mailPaste)buildMailTable();else renderTabContent()">Un pago por cada entrega</button>
         </div>
-        <textarea class="txa mono" placeholder="Pega filas tabuladas desde Excel (sin encabezados)..." oninput="State.mailPaste=this.value" style="margin-bottom:10px">${esc(State.mailPaste)}</textarea>
+        <div class="md-outlined-field ${hasPaste ? 'has-val' : ''}">
+          <span class="md-outlined-lbl">Pega las filas desde Excel (tabuladas)</span>
+          <textarea class="md-outlined-txa" placeholder="Pega las filas desde Excel (tabuladas)" oninput="State.mailPaste=this.value;this.parentElement?.classList.toggle('has-val',!!this.value.trim())">${esc(State.mailPaste)}</textarea>
+        </div>
         <div class="grid-2">
           <button class="btn btn-pri" onclick="buildMailTable()">Generar Tabla</button>
           <button class="btn btn-sec" onclick="State.mailPaste='';State.mailRes=null;renderTabContent()">Limpiar</button>
@@ -2715,10 +2726,10 @@ async function copyTxt(){
       ${
         mr
           ? `<div class="card green">
-        <div class="sec-head"><h3 class="sec-title">Vista Previa (${mr.rows.length} filas)</h3><span class="badge b-ok">Total: ${money(mr.total)}</span></div>
+        <div class="sec-head"><h3 class="sec-title">VISTA PREVIA (${mr.rows.length} ${mr.rows.length === 1 ? 'FILA' : 'FILAS'})</h3><span class="badge b-ok">Total: ${money(mr.total)}</span></div>
         <div class="tbl-wrap" style="margin-bottom:10px">${mr.htmlTable}</div>
         <div class="grid-2">
-          <button class="btn btn-pri btn-sm" onclick="copyHtmlTable(State.mailRes.plainText, State.mailRes.htmlTable)">📋 Copiar p/ Correo</button>
+          <button class="btn btn-pri btn-sm" onclick="copyHtmlTable(State.mailRes.plainText, State.mailRes.emailHtmlTable || State.mailRes.htmlTable)">📋 Copiar p/ Correo</button>
           <button class="btn btn-sec btn-sm" onclick="exportMailTableXlsx()">⬇️ Guardar .xlsx</button>
         </div>
       </div>`
@@ -2884,32 +2895,107 @@ async function copyTxt(){
       <button class="btn btn-pri" style="width:100%" onclick="copyHtmlTable(window._tmpMailPlain, window._tmpMailHtml)">📋 Copiar Tabla para Correo</button>`);
   }
   function buildMailTable() {
-    const lines = State.mailPaste
+    const rawLines = String(State.mailPaste || '')
       .trim()
       .split(/\r?\n/)
-      .map((l: string) => l.split('\t'))
-      .filter((r: string[]) => r.some((c) => c.trim()));
-    if (!lines.length) return toast('Pega las filas primero');
-    const data = norm(lines[0][0]).includes('codigo de cliente') ? lines.slice(1) : lines;
-    const hdrs = ['Código', 'Nombre', 'Serie', 'Nº Doc', 'Fecha', 'Importe', 'Referencia'];
-    const idxMap = [0, 1, 2, 3, 4, 6, 7];
+      .map((l) => l.trimEnd())
+      .filter((l) => l.trim().length > 0);
+    if (!rawLines.length) return toast('Pega las filas primero');
+
+    const parsedCols: string[][] = [];
+    for (const line of rawLines) {
+      const cols = line.includes('\t') ? line.split('\t') : line.split(/\s{2,}/);
+      const cleaned = cols.map((c) => c.trim());
+      if (
+        cleaned.length === 1 &&
+        parsedCols.length > 0 &&
+        !/^C\d+/i.test(cleaned[0]) &&
+        !norm(cleaned[0]).includes('codigo')
+      ) {
+        const prev = parsedCols[parsedCols.length - 1];
+        if (prev.length >= 7 && !prev[prev.length - 1]) {
+          prev[prev.length - 1] = cleaned[0];
+          continue;
+        }
+        if (prev.length === 7 && /^[\$\-\d,.]+$/.test(prev[6])) {
+          prev.push(cleaned[0]);
+          continue;
+        }
+      }
+      if (cleaned.some(Boolean)) parsedCols.push(cleaned);
+    }
+    if (!parsedCols.length) return toast('Pega las filas primero');
+
+    const firstCell = norm(parsedCols[0][0]);
+    const data = firstCell.includes('codigo de cliente') || firstCell === 'codigo' ? parsedCols.slice(1) : parsedCols;
+    if (!data.length) return toast('No se encontraron filas de datos');
+
+    const hdrs = ['Código de cliente', 'Nombre del cliente', 'Serie', 'Nº documento', 'Fecha de documento', 'Importe', 'Referencia'];
     let sum = 0;
+    const excelRows: any[][] = [];
     const rows = data.map((r: string[]) => {
-      const imp = numVal(r[6] || '0');
+      let impRaw = r[6];
+      let refRaw = r[7];
+      if (r.length <= 7) {
+        const c5 = String(r[5] || '').trim();
+        const looksLikeAmt = /^\$|\.\d{2}$/.test(c5) && !/^\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}$/.test(c5);
+        if (looksLikeAmt) {
+          impRaw = c5;
+          refRaw = r[6];
+        } else if (r.length === 7 && !impRaw && r[5]) {
+          impRaw = r[5];
+          refRaw = r[6];
+        }
+      }
+      const imp = numVal(impRaw || '0');
       sum += imp;
-      return idxMap.map((i) => (i === 6 ? money(imp) : (r[i] || '').trim()));
+      const code = (r[0] || '').trim();
+      const name = (r[1] || '').trim();
+      const serie = (r[2] || '').trim();
+      const docNum = (r[3] || '').trim();
+      const docDate = (r[4] || '').trim();
+      const ref = (refRaw || '').trim();
+      excelRows.push([code, name, serie, docNum, docDate, imp, ref]);
+      return [code, name, serie, docNum, docDate, money(imp), ref];
     });
-    const bodyHtml = rows
+
+    const previewBodyHtml = rows
       .map((r: string[], ri: number) => {
         const tr = `<tr>${r.map((c, ci) => `<td class="${ci === 5 ? 'num' : ''}">${esc(c)}</td>`).join('')}</tr>`;
-        const sub = State.mailPayMode === 'PER_DOC' ? `<tr><td colspan="5" class="num"><b>SUBTOTAL ENTREGA ${esc(r[3] || String(ri + 1))}</b></td><td class="num"><b>${esc(r[5])}</b></td><td></td></tr>` : '';
+        const sub =
+          State.mailPayMode === 'PER_DOC'
+            ? `<tr class="md-sub-row"><td colspan="5" class="num">SUBTOTAL ENTREGA ${esc(r[3] || String(ri + 1))}</td><td class="num">${esc(r[5])}</td><td></td></tr>`
+            : '';
         return tr + sub;
       })
       .join('');
+
     const fLbl = State.mailPayMode === 'PER_DOC' ? `TOTAL GENERAL (${rows.length} PAGOS)` : 'TOTAL UN SOLO PAGO';
-    const htmlTable = `<table class="md-table"><thead><tr>${hdrs.map((h, i) => `<th class="${i === 5 ? 'num' : ''}">${h}</th>`).join('')}</tr></thead><tbody>${bodyHtml}</tbody><tfoot><tr><td colspan="5" class="num"><b>${fLbl}</b></td><td class="num"><b>${money(sum)}</b></td><td></td></tr></tfoot></table>`;
+    const previewHeadersHtml = hdrs
+      .map((h, i) => {
+        const cls = [i === 0 || i === 4 ? 'th-clip' : '', i === 5 ? 'num' : ''].filter(Boolean).join(' ');
+        return `<th${cls ? ` class="${cls}"` : ''} title="${esc(h)}">${esc(h)}</th>`;
+      })
+      .join('');
+    const htmlTable = `<table class="md-table md-mail-table"><thead><tr>${previewHeadersHtml}</tr></thead><tbody>${previewBodyHtml}</tbody><tfoot><tr><td colspan="5" class="num">${fLbl}</td><td class="num">${money(sum)}</td><td></td></tr></tfoot></table>`;
+
+    const thStyle = 'background:#091E3A;color:#FFFFFF;padding:8px 10px;border:1px solid #1D375A;font-family:Arial,sans-serif;font-size:12px;font-weight:700;white-space:nowrap;';
+    const tdStyle = 'padding:7px 10px;border:1px solid #D8E2EE;font-family:Arial,sans-serif;font-size:12px;color:#10223B;white-space:nowrap;';
+    const emailBodyHtml = rows
+      .map((r: string[], ri: number) => {
+        const rowBg = ri % 2 === 1 ? 'background:#F6F8FB;' : 'background:#FFFFFF;';
+        const tr = `<tr>${r.map((c, ci) => `<td style="${tdStyle}${rowBg}${ci === 5 ? 'text-align:right;font-weight:600;' : 'text-align:left;'}">${esc(c)}</td>`).join('')}</tr>`;
+        const sub =
+          State.mailPayMode === 'PER_DOC'
+            ? `<tr><td colspan="5" style="${tdStyle}background:#E0F2FE;color:#0847A6;font-weight:700;text-align:right;">SUBTOTAL ENTREGA ${esc(r[3] || String(ri + 1))}</td><td style="${tdStyle}background:#E0F2FE;color:#0847A6;font-weight:700;text-align:right;">${esc(r[5])}</td><td style="${tdStyle}background:#E0F2FE;"></td></tr>`
+            : '';
+        return tr + sub;
+      })
+      .join('');
+    const emailHtmlTable = `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px;border:1px solid #CBD5E1;"><thead><tr>${hdrs.map((h, i) => `<th style="${thStyle}text-align:${i === 5 ? 'right' : 'left'};">${esc(h)}</th>`).join('')}</tr></thead><tbody>${emailBodyHtml}</tbody><tfoot><tr><td colspan="5" style="${tdStyle}background:#E0F2FE;font-weight:800;text-align:right;">${fLbl}</td><td style="${tdStyle}background:#E0F2FE;font-weight:800;text-align:right;">${money(sum)}</td><td style="${tdStyle}background:#E0F2FE;"></td></tr></tfoot></table>`;
+
     const plainText = [hdrs.join('\t'), ...rows.map((r: string[]) => r.join('\t')), `\t\t\t\t${fLbl}\t${money(sum)}`].join('\n');
-    State.mailRes = {rows, total: sum, htmlTable, plainText, hdrs};
+    State.mailRes = {rows, excelRows, footerLabel: fLbl, total: sum, htmlTable, emailHtmlTable, plainText, hdrs};
     renderTabContent();
   }
   async function copyHtmlTable(plain: string, html: string) {
@@ -2927,7 +3013,12 @@ async function copyTxt(){
     const xlsxLib = await loadXlsxLib().catch(() => null);
     if (!xlsxLib) return toast('No se pudo cargar el módulo Excel');
     const wb = xlsxLib.utils.book_new();
-    xlsxLib.utils.book_append_sheet(wb, xlsxLib.utils.aoa_to_sheet([State.mailRes.hdrs, ...State.mailRes.rows]), 'TablaCorreo');
+    const sheetRows = [
+      State.mailRes.hdrs,
+      ...(State.mailRes.excelRows || State.mailRes.rows),
+      ['', '', '', '', State.mailRes.footerLabel || 'TOTAL', State.mailRes.total, ''],
+    ];
+    xlsxLib.utils.book_append_sheet(wb, xlsxLib.utils.aoa_to_sheet(sheetRows), 'TablaCorreo');
     await saveWorkbookXlsx(wb, `${buildDocFilename('COB', 'CORREO')}.xlsx`, xlsxLib);
   }
 
@@ -4441,7 +4532,7 @@ async function copyTxt(){
     openModal(`
       <div class="sec-head"><h3 class="sec-title">INFORMACIÓN DE LA APLICACIÓN</h3><button class="btn btn-sec btn-sm" onclick="closeModal()">✕</button></div>
       <div class="subcard">
-        <div style="display:flex;justify-content:space-between"><span>Nombre</span><b>MD SUITE MCL V5.0</b></div><div class="divider"></div>
+        <div style="display:flex;justify-content:space-between"><span>Nombre</span><b>MD SUITE MCL V5.1</b></div><div class="divider"></div>
         <div style="display:flex;justify-content:space-between"><span>Marca</span><b>Refacciones MD</b></div><div class="divider"></div>
         <div style="display:flex;justify-content:space-between"><span>Usuario Activo</span><b class="mono">${esc(activeUserSignature())}</b></div><div class="divider"></div>
         <div style="display:flex;justify-content:space-between"><span>Seguridad</span><b style="color:var(--green-text)">100% Local · PBKDF2</b></div><div class="divider"></div>
@@ -4543,7 +4634,7 @@ async function copyTxt(){
     (window as any)._genMsg = msg;
     (window as any)._genDoc = {
       title: 'Llave de Activación Autorizada',
-      subtitle: 'Credencial de Acceso · MD SUITE MCL V5.0',
+      subtitle: 'Credencial de Acceso · MD SUITE MCL V5.1',
       badge: u,
       filenameBase: buildDocFilename('LLA', u),
       text: msg,
