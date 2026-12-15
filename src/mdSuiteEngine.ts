@@ -10,6 +10,7 @@ import {
   generateShareExcelBlob,
   generateSharePdfBlob,
   loadXlsxLib,
+  openOutlookCompose,
   renderSharePngDataUrl,
   shareFileWithFallback,
   shareTextWithFallback,
@@ -2800,9 +2801,13 @@ async function copyTxt(){
           ? `<div class="card green">
         <div class="sec-head"><h3 class="sec-title">VISTA PREVIA (${mr.rows.length} ${mr.rows.length === 1 ? 'FILA' : 'FILAS'})</h3><span class="badge b-ok">Total: ${money(mr.total)}</span></div>
         <div class="tbl-wrap" style="margin-bottom:10px">${mr.htmlTable}</div>
-        <div class="grid-2">
+        <div class="grid-2" style="margin-bottom:8px">
           <button class="btn btn-pri btn-sm" onclick="copyHtmlTable(State.mailRes.plainText, State.mailRes.emailHtmlTable || State.mailRes.htmlTable)">📋 Copiar p/ Correo</button>
           <button class="btn btn-sec btn-sm" onclick="exportMailTableXlsx()">⬇️ Guardar .xlsx</button>
+        </div>
+        <div class="grid-2">
+          <button type="button" class="btn btn-purple btn-sm" onclick="sendMailTableToOutlook()">✉️ Enviar por Outlook</button>
+          <button type="button" class="btn btn-sec btn-sm" onclick="sendMailTableImageToOutlook()">🖼️ Outlook (Tabla HD)</button>
         </div>
       </div>`
           : ''
@@ -2879,8 +2884,8 @@ async function copyTxt(){
     const isMultiDoc = totalDocs > 1;
 
     const mailHdrs = ['Código de cliente', 'Nombre del cliente', 'Serie', 'Nº documento', 'Fecha de documento', 'Importe', 'Referencia'];
-    const thStyle = 'background:#091E3A;color:#FFFFFF;padding:8px 10px;border:1px solid #1D375A;font-family:Arial,sans-serif;font-size:12px;font-weight:700;white-space:nowrap;';
-    const tdStyle = 'padding:7px 10px;border:1px solid #D8E2EE;font-family:Arial,sans-serif;font-size:12px;color:#10223B;white-space:nowrap;';
+    const thStyle = 'background-color:#091E3A;color:#FFFFFF;padding:8px 10px;border:1px solid #1D375A;font-family:Arial,sans-serif;font-size:12px;font-weight:700;white-space:nowrap;';
+    const tdStyle = 'padding:7px 10px;border:1px solid #CBD5E1;font-family:Arial,sans-serif;font-size:12px;color:#10223B;white-space:nowrap;';
     const previewHeadersHtml = mailHdrs
       .map((h, i) => {
         const cls = [i === 0 || i === 4 ? 'th-clip' : '', i === 5 ? 'num' : ''].filter(Boolean).join(' ');
@@ -2918,11 +2923,13 @@ async function copyTxt(){
         shareRows.push([d.serie, d.docNumber, `${g.code} · ${g.name}`, docFmtDate, d.reference || '—', money(d.amount)]);
 
         previewBodyParts.push(`<tr>${rowArr.map((c, ci) => `<td class="${ci === 5 ? 'num' : ''}">${esc(c)}</td>`).join('')}</tr>`);
-        const rowBg = rowStripe % 2 === 1 ? 'background:#F6F8FB;' : 'background:#FFFFFF;';
+        const isEven = rowStripe % 2 === 1;
+        const rowBgHex = isEven ? '#F6F8FB' : '#FFFFFF';
+        const rowBg = `background-color:${rowBgHex};`;
         rowStripe++;
         emailBodyParts.push(
-          `<tr>${rowArr
-            .map((c, ci) => `<td style="${tdStyle}${rowBg}${ci === 5 ? 'text-align:right;font-weight:600;' : 'text-align:left;'}">${esc(c)}</td>`)
+          `<tr bgcolor="${rowBgHex}">${rowArr
+            .map((c, ci) => `<td bgcolor="${rowBgHex}" style="${tdStyle}${rowBg}${ci === 5 ? 'text-align:right;font-weight:600;' : 'text-align:left;'}">${esc(c)}</td>`)
             .join('')}</tr>`,
         );
         plainLines.push(rowArr.join('\t'));
@@ -2948,7 +2955,7 @@ async function copyTxt(){
           `<tr class="md-sub-row"><td colspan="5" class="num">${esc(subLbl)}</td><td class="num">${money(g.total)}</td><td>${esc(g.name)}</td></tr>`,
         );
         emailBodyParts.push(
-          `<tr><td colspan="5" style="${tdStyle}background:#E0F2FE;color:#0847A6;font-weight:700;text-align:right;">${esc(subLbl)}</td><td style="${tdStyle}background:#E0F2FE;color:#0847A6;font-weight:700;text-align:right;">${money(g.total)}</td><td style="${tdStyle}background:#E0F2FE;color:#0847A6;">${esc(g.name)}</td></tr>`,
+          `<tr bgcolor="#E0F2FE"><td colspan="5" bgcolor="#E0F2FE" style="${tdStyle}background-color:#E0F2FE;color:#0847A6;font-weight:700;text-align:right;">${esc(subLbl)}</td><td bgcolor="#E0F2FE" style="${tdStyle}background-color:#E0F2FE;color:#0847A6;font-weight:700;text-align:right;">${money(g.total)}</td><td bgcolor="#E0F2FE" style="${tdStyle}background-color:#E0F2FE;color:#0847A6;">${esc(g.name)}</td></tr>`,
         );
         plainLines.push(`\t\t\t\t${subLbl}\t${money(g.total)}\t${g.name}`);
         shareRows.push(['—', `SUBTOTAL (${g.docs.length})`, `${g.code} · ${g.name}`, '', 'Agrupado', money(g.total)]);
@@ -2971,7 +2978,7 @@ async function copyTxt(){
     plainLines.push(`\t\t\t\t${footerLabel}\t${money(totalAmount)}`);
 
     const previewHtmlTable = `<table class="md-table md-mail-table"><thead><tr>${previewHeadersHtml}</tr></thead><tbody>${previewBodyParts.join('')}</tbody><tfoot><tr><td colspan="5" class="num">${esc(footerLabel)}</td><td class="num">${money(totalAmount)}</td><td></td></tr></tfoot></table>`;
-    const emailHtmlTable = `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px;border:1px solid #CBD5E1;"><thead><tr>${mailHdrs.map((h, i) => `<th style="${thStyle}text-align:${i === 5 ? 'right' : 'left'};">${esc(h)}</th>`).join('')}</tr></thead><tbody>${emailBodyParts.join('')}</tbody><tfoot><tr><td colspan="5" style="${tdStyle}background:#E0F2FE;font-weight:800;text-align:right;">${esc(footerLabel)}</td><td style="${tdStyle}background:#E0F2FE;font-weight:800;text-align:right;">${money(totalAmount)}</td><td style="${tdStyle}background:#E0F2FE;"></td></tr></tfoot></table>`;
+    const emailHtmlTable = `<table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px;border:1px solid #1D375A;"><thead><tr bgcolor="#091E3A">${mailHdrs.map((h, i) => `<th bgcolor="#091E3A" style="${thStyle}text-align:${i === 5 ? 'right' : 'left'};">${esc(h)}</th>`).join('')}</tr></thead><tbody>${emailBodyParts.join('')}</tbody><tfoot><tr bgcolor="#E0F2FE"><td colspan="5" bgcolor="#E0F2FE" style="${tdStyle}background-color:#E0F2FE;font-weight:800;text-align:right;">${esc(footerLabel)}</td><td bgcolor="#E0F2FE" style="${tdStyle}background-color:#E0F2FE;font-weight:800;text-align:right;">${money(totalAmount)}</td><td bgcolor="#E0F2FE" style="${tdStyle}background-color:#E0F2FE;"></td></tr></tfoot></table>`;
     const plainText = plainLines.join('\n');
 
     const waText =
@@ -3073,6 +3080,7 @@ async function copyTxt(){
     const summary = buildCobGroupedSummary(selDocs);
     (window as any)._tmpMailHtml = summary.emailHtmlTable;
     (window as any)._tmpMailPlain = summary.plainText;
+    (window as any)._tmpMailRes = summary.mailRes;
     openModal(`<div class="sec-head">
         <div>
           <h3 class="sec-title">Tabla p/ Correo · Selección (${summary.totalDocs})</h3>
@@ -3085,7 +3093,10 @@ async function copyTxt(){
         <button class="btn btn-pri btn-sm" onclick="copyHtmlTable(window._tmpMailPlain, window._tmpMailHtml)">📋 Copiar p/ Correo</button>
         <button class="btn btn-sec btn-sm" onclick="exportCobSelectedXlsx()">⬇️ Guardar .xlsx</button>
       </div>
-      <button class="btn btn-purple btn-sm" style="width:100%" onclick="sendCobSelectionToMailTab()">📝 Abrir en pestaña Tabla para Correo</button>`);
+      <div class="grid-2">
+        <button type="button" class="btn btn-purple btn-sm" onclick="sendMailTableToOutlook(window._tmpMailRes)">✉️ Enviar Outlook</button>
+        <button type="button" class="btn btn-sec btn-sm" onclick="sendCobSelectionToMailTab()">📝 Tabla p/ Correo</button>
+      </div>`);
   }
   function sendCobSelectionToMailTab() {
     const selDocs = getSelectedCobDocs(State.receivables);
@@ -3264,9 +3275,13 @@ async function copyTxt(){
     const summary = buildCobGroupedSummary(rows);
     (window as any)._tmpMailHtml = summary.emailHtmlTable;
     (window as any)._tmpMailPlain = summary.plainText;
+    (window as any)._tmpMailRes = summary.mailRes;
     openModal(`<div class="sec-head"><h3 class="sec-title">Tabla para Correo · ${esc(lbl)}</h3><button class="btn btn-sec btn-sm" onclick="closeModal()">✕</button></div>
       <div class="tbl-wrap" style="margin-bottom:10px">${summary.previewHtmlTable}</div>
-      <button class="btn btn-pri" style="width:100%" onclick="copyHtmlTable(window._tmpMailPlain, window._tmpMailHtml)">📋 Copiar Tabla para Correo</button>`);
+      <div class="grid-2">
+        <button class="btn btn-pri btn-sm" onclick="copyHtmlTable(window._tmpMailPlain, window._tmpMailHtml)">📋 Copiar Tabla</button>
+        <button type="button" class="btn btn-purple btn-sm" onclick="sendMailTableToOutlook(window._tmpMailRes)">✉️ Enviar Outlook</button>
+      </div>`);
   }
   function buildMailTable() {
     const rawLines = String(State.mailPaste || '')
@@ -3353,20 +3368,21 @@ async function copyTxt(){
       .join('');
     const htmlTable = `<table class="md-table md-mail-table"><thead><tr>${previewHeadersHtml}</tr></thead><tbody>${previewBodyHtml}</tbody><tfoot><tr><td colspan="5" class="num">${fLbl}</td><td class="num">${money(sum)}</td><td></td></tr></tfoot></table>`;
 
-    const thStyle = 'background:#091E3A;color:#FFFFFF;padding:8px 10px;border:1px solid #1D375A;font-family:Arial,sans-serif;font-size:12px;font-weight:700;white-space:nowrap;';
-    const tdStyle = 'padding:7px 10px;border:1px solid #D8E2EE;font-family:Arial,sans-serif;font-size:12px;color:#10223B;white-space:nowrap;';
+    const thStyle = 'background-color:#091E3A;color:#FFFFFF;padding:8px 10px;border:1px solid #1D375A;font-family:Arial,sans-serif;font-size:12px;font-weight:700;white-space:nowrap;';
+    const tdStyle = 'padding:7px 10px;border:1px solid #CBD5E1;font-family:Arial,sans-serif;font-size:12px;color:#10223B;white-space:nowrap;';
     const emailBodyHtml = rows
       .map((r: string[], ri: number) => {
-        const rowBg = ri % 2 === 1 ? 'background:#F6F8FB;' : 'background:#FFFFFF;';
-        const tr = `<tr>${r.map((c, ci) => `<td style="${tdStyle}${rowBg}${ci === 5 ? 'text-align:right;font-weight:600;' : 'text-align:left;'}">${esc(c)}</td>`).join('')}</tr>`;
+        const rowBgHex = ri % 2 === 1 ? '#F6F8FB' : '#FFFFFF';
+        const rowBg = `background-color:${rowBgHex};`;
+        const tr = `<tr bgcolor="${rowBgHex}">${r.map((c, ci) => `<td bgcolor="${rowBgHex}" style="${tdStyle}${rowBg}${ci === 5 ? 'text-align:right;font-weight:600;' : 'text-align:left;'}">${esc(c)}</td>`).join('')}</tr>`;
         const sub =
           State.mailPayMode === 'PER_DOC'
-            ? `<tr><td colspan="5" style="${tdStyle}background:#E0F2FE;color:#0847A6;font-weight:700;text-align:right;">SUBTOTAL ENTREGA ${esc(r[3] || String(ri + 1))}</td><td style="${tdStyle}background:#E0F2FE;color:#0847A6;font-weight:700;text-align:right;">${esc(r[5])}</td><td style="${tdStyle}background:#E0F2FE;"></td></tr>`
+            ? `<tr bgcolor="#E0F2FE"><td colspan="5" bgcolor="#E0F2FE" style="${tdStyle}background-color:#E0F2FE;color:#0847A6;font-weight:700;text-align:right;">SUBTOTAL ENTREGA ${esc(r[3] || String(ri + 1))}</td><td bgcolor="#E0F2FE" style="${tdStyle}background-color:#E0F2FE;color:#0847A6;font-weight:700;text-align:right;">${esc(r[5])}</td><td bgcolor="#E0F2FE" style="${tdStyle}background-color:#E0F2FE;"></td></tr>`
             : '';
         return tr + sub;
       })
       .join('');
-    const emailHtmlTable = `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px;border:1px solid #CBD5E1;"><thead><tr>${hdrs.map((h, i) => `<th style="${thStyle}text-align:${i === 5 ? 'right' : 'left'};">${esc(h)}</th>`).join('')}</tr></thead><tbody>${emailBodyHtml}</tbody><tfoot><tr><td colspan="5" style="${tdStyle}background:#E0F2FE;font-weight:800;text-align:right;">${fLbl}</td><td style="${tdStyle}background:#E0F2FE;font-weight:800;text-align:right;">${money(sum)}</td><td style="${tdStyle}background:#E0F2FE;"></td></tr></tfoot></table>`;
+    const emailHtmlTable = `<table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px;border:1px solid #1D375A;"><thead><tr bgcolor="#091E3A">${hdrs.map((h, i) => `<th bgcolor="#091E3A" style="${thStyle}text-align:${i === 5 ? 'right' : 'left'};">${esc(h)}</th>`).join('')}</tr></thead><tbody>${emailBodyHtml}</tbody><tfoot><tr bgcolor="#E0F2FE"><td colspan="5" bgcolor="#E0F2FE" style="${tdStyle}background-color:#E0F2FE;font-weight:800;text-align:right;">${fLbl}</td><td bgcolor="#E0F2FE" style="${tdStyle}background-color:#E0F2FE;font-weight:800;text-align:right;">${money(sum)}</td><td bgcolor="#E0F2FE" style="${tdStyle}background-color:#E0F2FE;"></td></tr></tfoot></table>`;
 
     const plainText = [hdrs.join('\t'), ...rows.map((r: string[]) => r.join('\t')), `\t\t\t\t${fLbl}\t${money(sum)}`].join('\n');
     State.mailRes = {rows, excelRows, footerLabel: fLbl, total: sum, htmlTable, emailHtmlTable, plainText, hdrs};
@@ -3381,6 +3397,112 @@ async function copyTxt(){
       }
     } catch (_) {}
     copyText(plain, 'Tabla copiada al portapapeles');
+  }
+  function buildOutlookSubject(mr: any) {
+    const clients = Array.from(
+      new Set<string>(
+        (mr.rows || [])
+          .map((r: string[]) => `${r[0] || ''} ${r[1] || ''}`.trim())
+          .filter(Boolean),
+      ),
+    );
+    const cliTag = clients.length === 1 ? clients[0] : clients.length > 1 ? `${clients.length} clientes` : 'Documentos';
+    return `Comprobante de pago · Validación y facturación (${cliTag} · ${mr.rows.length} ${mr.rows.length === 1 ? 'doc' : 'docs'} · ${money(mr.total)})`;
+  }
+  async function launchOutlookHtmlMode(customMailRes?: any) {
+    const mr = customMailRes || State.mailRes;
+    if (!mr || !mr.rows?.length) return toast('Genera la tabla primero');
+    closeModal();
+
+    const introPlain = 'Buen día\n\nAdjunto comprobante de pago para la validación y facturación de los siguientes documentos:\n\n';
+    const tableHtml = mr.emailHtmlTable || mr.htmlTable || '';
+    const fullHtml = `<div style="font-family:Arial,sans-serif;font-size:13px;color:#10223B;line-height:1.5;"><p style="margin:0 0 12px 0;">Buen día</p><p style="margin:0 0 14px 0;">Adjunto comprobante de pago para la validación y facturación de los siguientes documentos:</p>${tableHtml}</div>`;
+    const subject = buildOutlookSubject(mr);
+
+    await openOutlookCompose({
+      subject,
+      plainBody: introPlain,
+      htmlBody: fullHtml,
+      clipboardPlain: mr.plainText || introPlain,
+      clipboardHtml: tableHtml || fullHtml,
+      preferHtmlIntent: true,
+      feedbackToast: toast,
+    });
+  }
+  async function sendMailTableToOutlook(customMailRes?: any) {
+    const mr = customMailRes || State.mailRes;
+    if (!mr || !mr.rows?.length) return toast('Genera la tabla primero');
+    (window as any)._tmpOutlookMr = mr;
+
+    const subject = buildOutlookSubject(mr);
+    openModal(`<div class="sec-head">
+        <div>
+          <h3 class="sec-title">Enviar por Microsoft Outlook</h3>
+          <div style="font-size:11.5px;color:var(--muted)">${esc(subject)}</div>
+        </div>
+        <button class="btn btn-sec btn-sm" onclick="closeModal()">✕</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <button type="button" class="btn btn-purple" onclick="launchOutlookHtmlMode(window._tmpOutlookMr)">
+          📋 Copiar Tabla HTML y Abrir Outlook
+        </button>
+        <div style="font-size:11.5px;color:var(--muted);line-height:1.45;margin:0 4px">
+          Copia la tabla con diseño de correo. Si no aparece sola al abrir Outlook, mantén presionado debajo de <b>"documentos:"</b> y toca <b>Pegar</b>.
+        </div>
+      </div>`);
+  }
+  async function sendMailTableImageToOutlook(customMailRes?: any) {
+    const mr = customMailRes || State.mailRes;
+    if (!mr || !mr.rows?.length) return toast('Genera la tabla primero');
+
+    const introPlain = 'Buen día\n\nAdjunto comprobante de pago para la validación y facturación de los siguientes documentos:';
+    const subject = buildOutlookSubject(mr);
+    const clients = Array.from(
+      new Set<string>(
+        (mr.rows || [])
+          .map((r: string[]) => `${r[0] || ''} · ${r[1] || ''}`.replace(/^ · | · $/g, '').trim())
+          .filter(Boolean),
+      ),
+    );
+    const doc: ShareDocPayload = {
+      title: 'Relación de Documentos para Validación y Facturación',
+      subtitle: clients.length === 1 ? clients[0] : `${clients.length} clientes · ${mr.rows.length} documentos`,
+      badge: `${mr.rows.length} ${mr.rows.length === 1 ? 'DOC' : 'DOCS'}`,
+      filenameBase: buildDocFilename('COB', 'TABLA_OUTLOOK'),
+      text: introPlain,
+      userSignature: activeUserSignature(),
+      timestamp: nowStamp(),
+      kpis: [
+        {label: 'Documentos', value: String(mr.rows.length), tone: 'cyan'},
+        {label: mr.footerLabel || 'Total', value: money(mr.total), tone: 'green'},
+      ],
+      columns: [
+        {header: 'Código', align: 'left', widthWeight: 12, mono: true},
+        {header: 'Nombre del cliente', align: 'left', widthWeight: 25},
+        {header: 'Serie', align: 'left', widthWeight: 11},
+        {header: 'Nº Doc', align: 'left', widthWeight: 12, mono: true},
+        {header: 'Fecha Doc.', align: 'center', widthWeight: 12},
+        {header: 'Importe', align: 'right', widthWeight: 13},
+        {header: 'Referencia', align: 'left', widthWeight: 15, mono: true},
+      ],
+      rows: mr.rows,
+      totalRow: {label: mr.footerLabel || 'TOTAL', value: money(mr.total)},
+    };
+
+    try {
+      const png = renderSharePngDataUrl(doc);
+      const pngFile = dataUrlToFileSync(png.dataUrl, png.filename, 'image/png');
+      await openOutlookCompose({
+        subject,
+        plainBody: introPlain,
+        clipboardPlain: mr.plainText || introPlain,
+        clipboardHtml: mr.emailHtmlTable || mr.htmlTable || '',
+        attachmentFile: pngFile,
+        feedbackToast: toast,
+      });
+    } catch (err: any) {
+      toast(`No se pudo generar la tabla para Outlook: ${err?.message || 'intenta de nuevo'}`);
+    }
   }
   async function exportMailTableXlsx() {
     if (!State.mailRes) return toast('Genera la tabla primero');
@@ -5106,6 +5228,9 @@ async function copyTxt(){
     openCobMailTableModal,
     buildMailTable,
     copyHtmlTable,
+    sendMailTableToOutlook,
+    launchOutlookHtmlMode,
+    sendMailTableImageToOutlook,
     exportMailTableXlsx,
     applyEnvFilter,
     updateExSingleResultsOnly,

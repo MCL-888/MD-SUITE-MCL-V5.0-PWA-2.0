@@ -1,6 +1,20 @@
-import {Capacitor} from '@capacitor/core';
+import {Capacitor, registerPlugin} from '@capacitor/core';
 import {Directory, Filesystem} from '@capacitor/filesystem';
 import {Share} from '@capacitor/share';
+
+interface OutlookMailerNativePlugin {
+  openOutlook(options: {
+    subject: string;
+    plainBody: string;
+    htmlBody?: string;
+    clipboardPlain?: string;
+    clipboardHtml?: string;
+    fileUri?: string;
+    preferHtmlIntent?: boolean;
+  }): Promise<{opened: boolean; installed: boolean; mode?: string; copiedClipboard?: boolean}>;
+}
+
+const OutlookMailer = registerPlugin<OutlookMailerNativePlugin>('OutlookMailer');
 
 let xlsxLibCache: any = null;
 export async function loadXlsxLib(): Promise<any> {
@@ -1192,3 +1206,147 @@ export async function shareTextWithFallback(
   }
   feedbackToast('Texto copiado al portapapeles (listo para pegar en WhatsApp/Correo)');
 }
+
+function triggerHiddenLink(href: string, targetBlank = false) {
+  const a = document.createElement('a');
+  a.href = href;
+  if (targetBlank) {
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+  }
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+export async function openOutlookCompose(options: {
+  subject: string;
+  plainBody: string;
+  htmlBody?: string;
+  clipboardPlain?: string;
+  clipboardHtml?: string;
+  attachmentFile?: File;
+  preferHtmlIntent?: boolean;
+  feedbackToast: (msg: string) => void;
+}): Promise<void> {
+  const {
+    subject,
+    plainBody,
+    htmlBody = '',
+    clipboardPlain = plainBody,
+    clipboardHtml = htmlBody,
+    attachmentFile,
+    preferHtmlIntent = false,
+    feedbackToast,
+  } = options;
+
+  if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+    let fileUri = '';
+    if (attachmentFile) {
+      try {
+        const base64 = await blobToBase64(attachmentFile);
+        const written = await Filesystem.writeFile({
+          path: attachmentFile.name,
+          data: base64,
+          directory: Directory.Cache,
+          recursive: true,
+        });
+        fileUri = written.uri;
+      } catch (err: any) {
+        feedbackToast(`No se pudo preparar el archivo adjunto: ${err?.message || 'error'}`);
+        return;
+      }
+    }
+
+    try {
+      const res = await OutlookMailer.openOutlook({
+        subject,
+        plainBody,
+        htmlBody,
+        clipboardPlain,
+        clipboardHtml,
+        fileUri,
+        preferHtmlIntent,
+      });
+      if (res?.opened) {
+        if (res.mode === 'attachment') {
+          feedbackToast('Microsoft Outlook abierto con el mensaje y la tabla adjunta');
+        } else if (res.copiedClipboard) {
+          feedbackToast('Microsoft Outlook abierto · Si la tabla no aparece sola, mantén presionado y toca Pegar');
+        } else {
+          feedbackToast('Microsoft Outlook abierto');
+        }
+        return;
+      }
+      if (res && res.installed === false) {
+        if (attachmentFile) {
+          await shareFileWithFallback(attachmentFile, subject, feedbackToast);
+          return;
+        }
+        const outlookWebUrl = `https://outlook.office.com/mail/deeplink/compose?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(plainBody)}`;
+        triggerHiddenLink(outlookWebUrl, true);
+        feedbackToast('No se detectó Outlook instalado · Abriendo Outlook Web');
+        return;
+      }
+    } catch (_) {
+      // Fallback below if native plugin call fails
+    }
+  }
+
+  let copiedWeb = false;
+  try {
+    if (navigator.clipboard && (window as any).ClipboardItem && clipboardHtml) {
+      const CItem = (window as any).ClipboardItem;
+      await navigator.clipboard.write([
+        new CItem({
+          'text/html': new Blob([clipboardHtml], {type: 'text/html'}),
+          'text/plain': new Blob([clipboardPlain], {type: 'text/plain'}),
+        }),
+      ]);
+      copiedWeb = true;
+    } else if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(clipboardPlain);
+      copiedWeb = true;
+    }
+  } catch (_) {}
+
+  if (attachmentFile) {
+    await shareFileWithFallback(attachmentFile, subject, feedbackToast);
+    return;
+  }
+
+  const ua = navigator.userAgent || '';
+  const safeBody = encodeURIComponent(plainBody).length > 1650 ? plainBody.slice(0, 900) : plainBody;
+  const outlookWebUrl = `https://outlook.office.com/mail/deeplink/compose?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(safeBody)}`;
+
+  if (/android/i.test(ua)) {
+    const intentUrl = `intent:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(safeBody)}#Intent;scheme=mailto;action=android.intent.action.SENDTO;package=com.microsoft.office.outlook;S.browser_fallback_url=${encodeURIComponent(outlookWebUrl)};end;`;
+    triggerHiddenLink(intentUrl);
+    feedbackToast(
+      copiedWeb
+        ? 'Abriendo Microsoft Outlook · Toca Pegar debajo del texto para insertar la tabla'
+        : 'Abriendo Microsoft Outlook',
+    );
+    return;
+  }
+
+  if (/iPad|iPhone|iPod/i.test(ua)) {
+    const iosUrl = `ms-outlook://compose?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(safeBody)}`;
+    triggerHiddenLink(iosUrl);
+    feedbackToast(
+      copiedWeb
+        ? 'Abriendo Microsoft Outlook · Toca Pegar debajo del texto para insertar la tabla'
+        : 'Abriendo Microsoft Outlook',
+    );
+    return;
+  }
+
+  triggerHiddenLink(`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(safeBody)}`);
+  feedbackToast(
+    copiedWeb
+      ? 'Abriendo correo · Tabla HTML copiada (Ctrl+V para pegar con formato)'
+      : 'Abriendo cliente de correo',
+  );
+}
+
