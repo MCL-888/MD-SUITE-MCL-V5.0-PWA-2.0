@@ -303,10 +303,19 @@ html[data-theme="dark"] .md-table tbody tr.md-sub-row td{color:#7DD3FC}
   border-bottom:1px solid var(--border);
 }
 .cob-sel-preview-row:last-child{border-bottom:0}
+.cob-mail-pick-list{
+  max-height:240px;overflow-y:auto;border:1px solid var(--border);border-radius:12px;
+  background:var(--surface-subtle);padding:6px 12px;margin:8px 0 10px 0;
+}
+.cob-mail-summary-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  background:var(--cyan-soft);border:1px solid rgba(11,94,215,.25);border-radius:10px;
+  padding:7px 10px;margin-bottom:10px;font-size:12px;
+}
 
 /* Login Gate */
-.login-wrap{min-height:100dvh;display:flex;justify-content:center;padding:calc(env(safe-area-inset-top) + 18px) 16px 32px 16px;overflow-y:auto}
-.login-col{width:100%;max-width:480px}
+.login-wrap{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:calc(env(safe-area-inset-top) + 18px) 16px calc(env(safe-area-inset-bottom) + 24px) 16px;overflow-y:auto}
+.login-col{width:100%;max-width:480px;margin-top:auto;margin-bottom:auto}
 .hero-navy{
   background:var(--navy);color:#fff;border-radius:18px;padding:18px;margin-bottom:14px;
   display:flex;align-items:center;gap:14px;border:1px solid rgba(255,255,255,.14);

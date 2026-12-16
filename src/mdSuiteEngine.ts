@@ -1,5 +1,5 @@
 /* ============================================================================
-   MD SUITE MCL V5.1 - MOTOR LOCAL / OFFLINE PARA NAVEGADOR Y PWA iOS SAFARI
+   MD SUITE MCL V5.2 - MOTOR LOCAL / OFFLINE PARA NAVEGADOR Y PWA iOS SAFARI
 ============================================================================ */
 
 import {
@@ -181,6 +181,11 @@ export function initMdSuite() {
     cobExtraSheets: [],
     cobSelectedKeys: new Set<string>(),
     mailPayMode: 'SINGLE',
+    mailSourceMode: 'CLIENT',
+    mailFilterCli: '',
+    mailDocQuery: '',
+    mailDocSerie: 'ALL',
+    mailSelectedKeys: new Set<string>(),
     mailPaste: '',
     mailRes: null,
 
@@ -194,6 +199,7 @@ export function initMdSuite() {
 
     venSub: 'MAIN',
     venQ: '',
+    venType: 'ALL',
     venAmt: 'ALL',
     venOp: 'LT',
     venCustomVal: '',
@@ -204,6 +210,7 @@ export function initMdSuite() {
     dgSort: 'TOTAL',
     dgDesc: true,
     dgExpand: false,
+    dgExpanded: new Set(),
 
     cliMode: 'NONE',
     cliType: 'ALL',
@@ -1160,10 +1167,14 @@ export function initMdSuite() {
 
   // ---------- Helpers de UI Reutilizables ----------
   function clientOptionsHtml(selected = '', emptyLabel = '-- Sin cliente asignado --', emptyVal = '') {
-    const sorted = [...State.clients].sort((a, b) => a.code.localeCompare(b.code));
+    const sorted = [...State.clients].sort(
+      (a, b) =>
+        String(a.name || '').localeCompare(String(b.name || ''), 'es', {sensitivity: 'base'}) ||
+        String(a.code || '').localeCompare(String(b.code || '')),
+    );
     return (
       `<option value="${esc(emptyVal)}" ${selected === emptyVal ? 'selected' : ''}>${esc(emptyLabel)}</option>` +
-      sorted.map((c) => `<option value="${esc(c.code)}" ${selected === c.code ? 'selected' : ''}>${esc(c.code)} · ${esc(c.name)}</option>`).join('')
+      sorted.map((c) => `<option value="${esc(c.code)}" ${selected === c.code ? 'selected' : ''}>${esc(c.name)} · ${esc(c.code)}</option>`).join('')
     );
   }
   function parseExtraList(csv: string) {
@@ -2769,8 +2780,44 @@ async function copyTxt(){
       );
     }
 
-    const mr = State.mailRes;
     const hasPaste = !!String(State.mailPaste || '').trim();
+    const selSummaryBar = `<div id="mailSummaryBarArea">${renderMailSummaryBarHtml()}</div>`;
+
+    let mailSourcePanel = '';
+    if (State.mailSourceMode === 'CLIENT') {
+      mailSourcePanel = `
+        <label class="field-lbl">Filtrar por Cliente (A-Z)</label>
+        <select class="sel" style="margin-bottom:8px" onchange="State.mailFilterCli=this.value;preserveScrollRender()">${clientOptionsHtml(State.mailFilterCli, '-- Selecciona un cliente --', '')}</select>
+        ${selSummaryBar}
+        ${renderMailClientPickHtml()}`;
+    } else if (State.mailSourceMode === 'DOCS') {
+      mailSourcePanel = `
+        <div class="grid-2" style="margin-bottom:8px">
+          <div>
+            <label class="field-lbl">Buscar entrega(s) / cliente</label>
+            <input id="mailDocSearchInput" class="inp" type="search" placeholder="Nº doc, ref. o cliente (coma para varios)" value="${esc(State.mailDocQuery)}" oninput="State.mailDocQuery=this.value;updateMailDocSearchOnly()" />
+          </div>
+          <div>
+            <label class="field-lbl">Serie</label>
+            <select class="sel" onchange="State.mailDocSerie=this.value;updateMailDocSearchOnly()">
+              ${['ALL', 'ENTREFAC', 'ENTREGA', 'ENTKTM'].map((s) => `<option value="${s}" ${State.mailDocSerie === s ? 'selected' : ''}>${s === 'ALL' ? 'Todas' : s}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        ${selSummaryBar}
+        <div id="mailDocPickArea">${renderMailDocPickHtml()}</div>`;
+    } else {
+      mailSourcePanel = `
+        <div class="md-outlined-field ${hasPaste ? 'has-val' : ''}">
+          <span class="md-outlined-lbl">Pega las filas desde Excel (tabuladas)</span>
+          <textarea class="md-outlined-txa" placeholder="Pega las filas desde Excel (tabuladas)" oninput="State.mailPaste=this.value;this.parentElement?.classList.toggle('has-val',!!this.value.trim())">${esc(State.mailPaste)}</textarea>
+        </div>
+        <div class="grid-2">
+          <button class="btn btn-pri" onclick="buildMailTable()">Generar Tabla</button>
+          <button class="btn btn-sec" onclick="clearMailSelection()">Limpiar</button>
+        </div>`;
+    }
+
     return (
       header +
       `
@@ -2779,39 +2826,23 @@ async function copyTxt(){
           <h3 class="sec-title">TABLA LIMPIA PARA OUTLOOK / GMAIL</h3>
           <span class="badge b-info">Sin Fecha vencimiento</span>
         </div>
-        <p style="font-size:12.5px;color:var(--muted);margin:0 0 12px 0;line-height:1.4">
-          Pega filas tabuladas desde Excel (sin encabezados). Se omite automáticamente Fecha de vencimiento y se formatea según la modalidad de pago.
+        <p style="font-size:12.5px;color:var(--muted);margin:0 0 10px 0;line-height:1.4">
+          Filtra del listado de cobranza por cliente o entregas para llenar y generar la tabla automáticamente, o usa selección manual desde Excel.
         </p>
+        <label class="field-lbl">Origen de filas</label>
+        <div class="seg-tabs" style="margin-bottom:10px">
+          <button type="button" class="seg-tab ${State.mailSourceMode === 'CLIENT' ? 'active' : ''}" onclick="State.mailSourceMode='CLIENT';preserveScrollRender()">Por Cliente</button>
+          <button type="button" class="seg-tab ${State.mailSourceMode === 'DOCS' ? 'active' : ''}" onclick="State.mailSourceMode='DOCS';preserveScrollRender()">Por Entregas</button>
+          <button type="button" class="seg-tab ${State.mailSourceMode === 'MANUAL' ? 'active' : ''}" onclick="State.mailSourceMode='MANUAL';preserveScrollRender()">Selección Manual</button>
+        </div>
         <label class="field-lbl">Modalidad de pago</label>
         <div class="seg-tabs">
-          <button class="seg-tab ${State.mailPayMode === 'SINGLE' ? 'active' : ''}" onclick="State.mailPayMode='SINGLE';if(State.mailPaste)buildMailTable();else renderTabContent()">Un solo pago (varias entregas)</button>
-          <button class="seg-tab ${State.mailPayMode === 'PER_DOC' ? 'active' : ''}" onclick="State.mailPayMode='PER_DOC';if(State.mailPaste)buildMailTable();else renderTabContent()">Un pago por cada entrega</button>
+          <button type="button" class="seg-tab ${State.mailPayMode === 'SINGLE' ? 'active' : ''}" onclick="State.mailPayMode='SINGLE';if(State.mailPaste)buildMailTable(true);else preserveScrollRender()">Un solo pago (varias entregas)</button>
+          <button type="button" class="seg-tab ${State.mailPayMode === 'PER_DOC' ? 'active' : ''}" onclick="State.mailPayMode='PER_DOC';if(State.mailPaste)buildMailTable(true);else preserveScrollRender()">Un pago por cada entrega</button>
         </div>
-        <div class="md-outlined-field ${hasPaste ? 'has-val' : ''}">
-          <span class="md-outlined-lbl">Pega las filas desde Excel (tabuladas)</span>
-          <textarea class="md-outlined-txa" placeholder="Pega las filas desde Excel (tabuladas)" oninput="State.mailPaste=this.value;this.parentElement?.classList.toggle('has-val',!!this.value.trim())">${esc(State.mailPaste)}</textarea>
-        </div>
-        <div class="grid-2">
-          <button class="btn btn-pri" onclick="buildMailTable()">Generar Tabla</button>
-          <button class="btn btn-sec" onclick="State.mailPaste='';State.mailRes=null;renderTabContent()">Limpiar</button>
-        </div>
+        ${mailSourcePanel}
       </div>
-      ${
-        mr
-          ? `<div class="card green">
-        <div class="sec-head"><h3 class="sec-title">VISTA PREVIA (${mr.rows.length} ${mr.rows.length === 1 ? 'FILA' : 'FILAS'})</h3><span class="badge b-ok">Total: ${money(mr.total)}</span></div>
-        <div class="tbl-wrap" style="margin-bottom:10px">${mr.htmlTable}</div>
-        <div class="grid-2" style="margin-bottom:8px">
-          <button class="btn btn-pri btn-sm" onclick="copyHtmlTable(State.mailRes.plainText, State.mailRes.emailHtmlTable || State.mailRes.htmlTable)">📋 Copiar p/ Correo</button>
-          <button class="btn btn-sec btn-sm" onclick="exportMailTableXlsx()">⬇️ Guardar .xlsx</button>
-        </div>
-        <div class="grid-2">
-          <button type="button" class="btn btn-purple btn-sm" onclick="sendMailTableToOutlook()">✉️ Enviar por Outlook</button>
-          <button type="button" class="btn btn-sec btn-sm" onclick="sendMailTableImageToOutlook()">🖼️ Outlook (Tabla HD)</button>
-        </div>
-      </div>`
-          : ''
-      }`
+      <div id="mailPreviewArea">${renderMailPreviewHtml()}</div>`
     );
   }
 
@@ -3102,12 +3133,202 @@ async function copyTxt(){
     const selDocs = getSelectedCobDocs(State.receivables);
     if (!selDocs.length) return toast('Selecciona al menos un documento');
     const summary = buildCobGroupedSummary(selDocs);
+    State.mailSelectedKeys = new Set(selDocs.map((d: any) => cobDocKey(d)));
     State.mailPaste = summary.pasteText;
     State.mailRes = summary.mailRes;
     State.cobSub = 'CORREO';
     closeModal();
     renderTabContent();
     toast(`${summary.totalDocs} entrega(s) cargadas en Tabla para Correo`);
+  }
+  function getSelectedMailDocs(): any[] {
+    if (!State.mailSelectedKeys || !State.mailSelectedKeys.size) return [];
+    const cMap = new Map<string, string>(State.clients.map((c: any) => [c.code.toUpperCase(), c.name]));
+    return State.receivables
+      .filter((d: any) => cMap.has(d.clientCode) && State.mailSelectedKeys.has(cobDocKey(d)))
+      .sort(
+        (a: any, b: any) =>
+          (a.clientCode || '').localeCompare(b.clientCode || '') ||
+          (a.docDate || '9999').localeCompare(b.docDate || '9999') ||
+          (a.docNumber || '').localeCompare(b.docNumber || ''),
+      );
+  }
+  function getFilteredMailClientDocs(): any[] {
+    if (!State.mailFilterCli) return [];
+    return State.receivables
+      .filter((d: any) => d.clientCode === State.mailFilterCli)
+      .sort((a: any, b: any) => (a.docDate || '9999').localeCompare(b.docDate || '9999') || (a.docNumber || '').localeCompare(b.docNumber || ''));
+  }
+  function getFilteredMailSearchDocs(): any[] {
+    const cMap = new Map<string, string>(State.clients.map((c: any) => [c.code.toUpperCase(), c.name]));
+    const rawSearch = String(State.mailDocQuery || '').trim();
+    const tokens =
+      rawSearch.includes(',') || rawSearch.includes(';')
+        ? rawSearch.split(/[,;]+/).map((t) => norm(t)).filter(Boolean)
+        : rawSearch
+          ? [norm(rawSearch)]
+          : [];
+    return State.receivables
+      .filter((d: any) => {
+        if (!cMap.has(d.clientCode)) return false;
+        if (State.mailDocSerie !== 'ALL' && String(d.serie || '').toUpperCase() !== State.mailDocSerie) return false;
+        if (tokens.length) {
+          const hay = norm(`${d.docNumber} ${d.serie} ${d.clientCode} ${cMap.get(d.clientCode) || d.clientName} ${d.reference || ''}`);
+          if (!tokens.some((tok) => hay.includes(tok))) return false;
+        }
+        return true;
+      })
+      .sort((a: any, b: any) => (a.docDate || '9999').localeCompare(b.docDate || '9999') || (a.docNumber || '').localeCompare(b.docNumber || ''));
+  }
+  function renderMailClientPickHtml(): string {
+    if (!State.receivables.length) {
+      return `<div class="empty-box" style="padding:18px">Carga primero el reporte Por Cobrar para seleccionar entregas aquí, o usa <b>Selección Manual</b>.</div>`;
+    }
+    if (!State.mailFilterCli) {
+      return `<div class="empty-box" style="padding:18px">Selecciona un cliente arriba para ver y marcar sus entregas pendientes.</div>`;
+    }
+    const docs = getFilteredMailClientDocs();
+    if (!docs.length) {
+      return `<div class="empty-box" style="padding:18px">Este cliente no tiene entregas pendientes en el listado de cobranza cargado.</div>`;
+    }
+    const selCount = docs.filter((d: any) => State.mailSelectedKeys.has(cobDocKey(d))).length;
+    const allMarked = selCount === docs.length;
+    return `
+      <div class="cob-sel-toolbar" style="margin-bottom:6px">
+        <div><b>Entregas del cliente:</b> <span style="color:var(--primary);font-weight:800">${selCount}</span> de ${docs.length}</div>
+        <button type="button" class="btn btn-sec btn-sm" onclick="toggleMailSelectList('CLIENT')">${allMarked ? '☐ Desmarcar cliente' : '☑ Marcar todas'}</button>
+      </div>
+      <div class="cob-mail-pick-list">
+        ${docs
+          .map((d: any) => {
+            const key = cobDocKey(d);
+            const isSel = State.mailSelectedKeys.has(key);
+            return `<label class="cob-doc-row ${isSel ? 'selected' : ''}">
+              <div class="cob-doc-left">
+                <input type="checkbox" class="cob-chk" ${isSel ? 'checked' : ''} data-key="${esc(key)}" onchange="toggleMailDocSelection(this.dataset.key)" />
+                <div style="min-width:0">
+                  <div><b>${esc(d.docNumber)}</b> <span style="font-size:11px;color:var(--muted)">(${esc(d.serie)})</span> <span style="font-size:11.5px;color:var(--muted)">· ${formatDMY(d.docDate)}</span></div>
+                  ${d.reference ? `<div class="mono" style="font-size:11px;color:var(--muted)">Ref: ${esc(d.reference)}</div>` : ''}
+                </div>
+              </div>
+              <b class="num" style="white-space:nowrap">${money(d.amount)}</b>
+            </label>`;
+          })
+          .join('')}
+      </div>`;
+  }
+  function renderMailDocPickHtml(): string {
+    if (!State.receivables.length) {
+      return `<div class="empty-box" style="padding:18px">Carga primero el reporte Por Cobrar para filtrar entregas aquí, o usa <b>Selección Manual</b>.</div>`;
+    }
+    const cMap = new Map<string, string>(State.clients.map((c: any) => [c.code.toUpperCase(), c.name]));
+    const docs = getFilteredMailSearchDocs();
+    if (!docs.length) {
+      return `<div class="empty-box" style="padding:18px">No se encontraron entregas con ese filtro.</div>`;
+    }
+    const vis = docs.slice(0, 60);
+    const visSel = vis.filter((d: any) => State.mailSelectedKeys.has(cobDocKey(d))).length;
+    const allVis = visSel === vis.length;
+    return `
+      <div class="cob-sel-toolbar" style="margin-bottom:6px">
+        <div><b>Entregas encontradas:</b> ${docs.length}${docs.length > 60 ? ' (mostrando 60)' : ''} · <span style="color:var(--primary);font-weight:800">${visSel} marcadas</span></div>
+        <button type="button" class="btn btn-sec btn-sm" onclick="toggleMailSelectList('DOCS')">${allVis ? '☐ Quitar visibles' : '☑ Marcar visibles'}</button>
+      </div>
+      <div class="cob-mail-pick-list">
+        ${vis
+          .map((d: any) => {
+            const key = cobDocKey(d);
+            const isSel = State.mailSelectedKeys.has(key);
+            const cName = cMap.get(d.clientCode) || d.clientName;
+            return `<label class="cob-doc-row ${isSel ? 'selected' : ''}">
+              <div class="cob-doc-left">
+                <input type="checkbox" class="cob-chk" ${isSel ? 'checked' : ''} data-key="${esc(key)}" onchange="toggleMailDocSelection(this.dataset.key, true)" />
+                <div style="min-width:0">
+                  <div><b>${esc(d.docNumber)}</b> <span style="font-size:11px;color:var(--muted)">(${esc(d.serie)}) · ${formatDMY(d.docDate)}</span></div>
+                  <div style="font-size:11.5px;font-weight:600;color:var(--text)">${esc(cName)} <span class="mono" style="color:var(--muted)">(${esc(d.clientCode)})</span></div>
+                  ${d.reference ? `<div class="mono" style="font-size:11px;color:var(--muted)">Ref: ${esc(d.reference)}</div>` : ''}
+                </div>
+              </div>
+              <b class="num" style="white-space:nowrap">${money(d.amount)}</b>
+            </label>`;
+          })
+          .join('')}
+      </div>`;
+  }
+  function renderMailSummaryBarHtml(): string {
+    const mailSelDocs = getSelectedMailDocs();
+    if (!mailSelDocs.length || State.mailSourceMode === 'MANUAL') return '';
+    const mailSelTotal = mailSelDocs.reduce((s: number, d: any) => s + Number(d.amount || 0), 0);
+    return `<div class="cob-mail-summary-bar">
+      <div><b>Entregas marcadas:</b> <span style="color:var(--primary);font-weight:800">${mailSelDocs.length}</span> · <b>${money(mailSelTotal)}</b></div>
+      <button type="button" class="btn btn-sec btn-sm" onclick="clearMailSelection()">✕ Limpiar</button>
+    </div>`;
+  }
+  function renderMailPreviewHtml(): string {
+    const mr = State.mailRes;
+    if (!mr) return '';
+    return `<div class="card green">
+      <div class="sec-head"><h3 class="sec-title">VISTA PREVIA (${mr.rows.length} ${mr.rows.length === 1 ? 'FILA' : 'FILAS'})</h3><span class="badge b-ok">Total: ${money(mr.total)}</span></div>
+      <div class="tbl-wrap" style="margin-bottom:10px">${mr.htmlTable}</div>
+      <div class="grid-2" style="margin-bottom:8px">
+        <button class="btn btn-pri btn-sm" onclick="copyHtmlTable(State.mailRes.plainText, State.mailRes.emailHtmlTable || State.mailRes.htmlTable)">📋 Copiar p/ Correo</button>
+        <button class="btn btn-sec btn-sm" onclick="exportMailTableXlsx()">⬇️ Guardar .xlsx</button>
+      </div>
+      <div class="grid-2">
+        <button type="button" class="btn btn-purple btn-sm" onclick="sendMailTableToOutlook()">✉️ Enviar por Outlook</button>
+        <button type="button" class="btn btn-sec btn-sm" onclick="sendMailTableImageToOutlook()">🖼️ Outlook (Tabla HD)</button>
+      </div>
+    </div>`;
+  }
+  function syncMailFromSelectedKeys(keepFocus = false) {
+    const cMap = new Map<string, string>(State.clients.map((c: any) => [c.code.toUpperCase(), c.name]));
+    const docs = getSelectedMailDocs();
+    State.mailPaste = docs
+      .map((d: any) => [d.clientCode, cMap.get(d.clientCode) || d.clientName, d.serie, d.docNumber, formatDMY(d.docDate), money(d.amount), d.reference || ''].join('\t'))
+      .join('\n');
+    if (docs.length) {
+      buildMailTable(true, keepFocus);
+    } else {
+      State.mailRes = null;
+      if (keepFocus) {
+        const bar = document.getElementById('mailSummaryBarArea');
+        const area = document.getElementById('mailDocPickArea');
+        const prev = document.getElementById('mailPreviewArea');
+        if (bar) bar.innerHTML = renderMailSummaryBarHtml();
+        if (area) area.innerHTML = renderMailDocPickHtml();
+        if (prev) prev.innerHTML = '';
+      } else {
+        preserveScrollRender();
+      }
+    }
+  }
+  function toggleMailDocSelection(key: string, keepFocus = false) {
+    if (!key) return;
+    if (State.mailSelectedKeys.has(key)) State.mailSelectedKeys.delete(key);
+    else State.mailSelectedKeys.add(key);
+    syncMailFromSelectedKeys(keepFocus);
+  }
+  function toggleMailSelectList(scope: 'CLIENT' | 'DOCS') {
+    const docs = scope === 'CLIENT' ? getFilteredMailClientDocs() : getFilteredMailSearchDocs().slice(0, 60);
+    if (!docs.length) return;
+    const keys = docs.map((d: any) => cobDocKey(d));
+    const allMarked = keys.every((k: string) => State.mailSelectedKeys.has(k));
+    keys.forEach((k: string) => {
+      if (allMarked) State.mailSelectedKeys.delete(k);
+      else State.mailSelectedKeys.add(k);
+    });
+    syncMailFromSelectedKeys(scope === 'DOCS');
+  }
+  function clearMailSelection() {
+    State.mailSelectedKeys.clear();
+    State.mailPaste = '';
+    State.mailRes = null;
+    preserveScrollRender();
+  }
+  function updateMailDocSearchOnly() {
+    const area = document.getElementById('mailDocPickArea');
+    if (area) area.innerHTML = renderMailDocPickHtml();
+    else preserveScrollRender();
   }
   function shareCobSelected() {
     const selDocs = getSelectedCobDocs(State.receivables);
@@ -3283,7 +3504,7 @@ async function copyTxt(){
         <button type="button" class="btn btn-purple btn-sm" onclick="sendMailTableToOutlook(window._tmpMailRes)">✉️ Enviar Outlook</button>
       </div>`);
   }
-  function buildMailTable() {
+  function buildMailTable(keepScroll = false, keepFocus = false) {
     const rawLines = String(State.mailPaste || '')
       .trim()
       .split(/\r?\n/)
@@ -3386,7 +3607,18 @@ async function copyTxt(){
 
     const plainText = [hdrs.join('\t'), ...rows.map((r: string[]) => r.join('\t')), `\t\t\t\t${fLbl}\t${money(sum)}`].join('\n');
     State.mailRes = {rows, excelRows, footerLabel: fLbl, total: sum, htmlTable, emailHtmlTable, plainText, hdrs};
-    renderTabContent();
+    if (keepFocus) {
+      const bar = document.getElementById('mailSummaryBarArea');
+      const area = document.getElementById('mailDocPickArea');
+      const prev = document.getElementById('mailPreviewArea');
+      if (bar) bar.innerHTML = renderMailSummaryBarHtml();
+      if (area) area.innerHTML = renderMailDocPickHtml();
+      if (prev) prev.innerHTML = renderMailPreviewHtml();
+    } else if (keepScroll) {
+      preserveScrollRender();
+    } else {
+      renderTabContent();
+    }
   }
   async function copyHtmlTable(plain: string, html: string) {
     try {
@@ -3416,16 +3648,16 @@ async function copyTxt(){
 
     const introPlain = 'Buen día\n\nAdjunto comprobante de pago para la validación y facturación de los siguientes documentos:\n\n';
     const tableHtml = mr.emailHtmlTable || mr.htmlTable || '';
-    const fullHtml = `<div style="font-family:Arial,sans-serif;font-size:13px;color:#10223B;line-height:1.5;"><p style="margin:0 0 12px 0;">Buen día</p><p style="margin:0 0 14px 0;">Adjunto comprobante de pago para la validación y facturación de los siguientes documentos:</p>${tableHtml}</div>`;
+    const introOnlyHtml = `<div style="font-family:Arial,sans-serif;font-size:13px;color:#10223B;line-height:1.5;"><p style="margin:0 0 12px 0;">Buen día</p><p style="margin:0 0 14px 0;">Adjunto comprobante de pago para la validación y facturación de los siguientes documentos:</p></div>`;
     const subject = buildOutlookSubject(mr);
 
     await openOutlookCompose({
       subject,
       plainBody: introPlain,
-      htmlBody: fullHtml,
+      htmlBody: introOnlyHtml,
       clipboardPlain: mr.plainText || introPlain,
-      clipboardHtml: tableHtml || fullHtml,
-      preferHtmlIntent: true,
+      clipboardHtml: tableHtml || introOnlyHtml,
+      preferHtmlIntent: false,
       feedbackToast: toast,
     });
   }
@@ -3447,7 +3679,7 @@ async function copyTxt(){
           📋 Copiar Tabla HTML y Abrir Outlook
         </button>
         <div style="font-size:11.5px;color:var(--muted);line-height:1.45;margin:0 4px">
-          Copia la tabla con diseño de correo. Si no aparece sola al abrir Outlook, mantén presionado debajo de <b>"documentos:"</b> y toca <b>Pegar</b>.
+          Copia la tabla HTML al portapapeles y abre Outlook solo con el encabezado. Mantén presionado debajo de <b>"documentos:"</b> y toca <b>Pegar</b>.
         </div>
       </div>`);
   }
@@ -3705,6 +3937,34 @@ async function copyTxt(){
     });
   }
 
+  function renderDesgloseGridHtml(item: any) {
+    const tot = Number(item.total ?? (Number(item.bgp2w || 0) + Number(item.bgp3w || 0) + Number(item.advance || 0) + Number(item.bgo || 0)));
+    const lines = [
+      {name: 'BGP 2W', val: Number(item.bgp2w || 0), barCol: 'var(--primary)', textCol: 'var(--primary)'},
+      {name: 'BGP 3W', val: Number(item.bgp3w || 0), barCol: 'var(--cyan)', textCol: 'var(--primary)'},
+      {name: 'ADVANCE', val: Number(item.advance || 0), barCol: 'var(--amber)', textCol: 'var(--amber-text)'},
+      {name: 'BGO', val: Number(item.bgo || 0), barCol: 'var(--purple)', textCol: 'var(--purple-text)'},
+    ];
+    return `<div class="ven-cat-grid">${lines
+      .map((l) => {
+        const share = tot > 0 ? Math.round((l.val / tot) * 100) : 0;
+        const statusLine =
+          l.val > 0
+            ? `<span style="color:${l.textCol}">${share}% del total</span>`
+            : `<span style="color:var(--muted)">Sin facturación</span>`;
+        return `<div class="ven-cat-box">
+          <div class="ven-cat-head">
+            <span class="ven-cat-name">${l.name}</span>
+            <span class="ven-cat-pct" style="color:${l.val > 0 ? l.textCol : 'var(--muted)'}">${share}% part.</span>
+          </div>
+          <div class="ven-cat-nums">${money(l.val)} <span style="color:var(--muted);font-weight:500">/ ${money(tot)}</span></div>
+          <div class="progress-track" style="height:5px;margin:5px 0 3px 0"><div class="progress-fill" style="width:${Math.min(100, share)}%;background:${l.val > 0 ? l.barCol : 'var(--border)'}"></div></div>
+          <div class="ven-cat-falta">${statusLine}</div>
+        </div>`;
+      })
+      .join('')}</div>`;
+  }
+
   function renderVentasResultsHtml() {
     const repDate = getVentasReportDate();
     const pLbl = State.meta.venPeriodLabel || repDate;
@@ -3717,7 +3977,7 @@ async function copyTxt(){
 
     const allWa = [
       `*Reporte de Avance de Ventas · Fecha: ${repDate}*`,
-      `Refacciones MD · Clientes mostrados: ${groups.length}`,
+      `Refacciones MD · Clientes mostrados: ${groups.length}${State.venType !== 'ALL' ? ` · Tipo: ${State.venType}` : ''}`,
       `Facturado: *${money(totFac)}* / Obj: ${money(totObj)} (*${pct}%*)`,
       '',
       ...groups.slice(0, 35).map((g, i) => `${i + 1}. *${g.clientCode} - ${g.clientName}*: ${money(g.rTot)} / ${money(g.oTot)} (*${pctInt(g.rTot, g.oTot)}%*)`),
@@ -3733,6 +3993,7 @@ async function copyTxt(){
       meta: [
         {label: 'Fecha del Reporte', value: repDate},
         {label: 'Origen / Corte', value: pLbl},
+        {label: 'Tipo de Cliente', value: State.venType === 'ALL' ? 'Todos los tipos' : State.venType},
         {label: 'Clientes Filtrados', value: `${groups.length} clientes`},
       ],
       kpis: [
@@ -3889,7 +4150,7 @@ async function copyTxt(){
 
             return `<div class="card ${gp >= 80 ? 'green' : gp >= 40 ? 'cyan' : 'amber'}">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
-            <div><span class="mono" style="font-weight:800;color:var(--primary)">${esc(g.clientCode)}</span> <span class="badge b-neutral">${g.branches.length} suc.</span><div style="font-weight:700">${esc(g.clientName)}</div></div>
+            <div><span class="mono" style="font-weight:800;color:var(--primary)">${esc(g.clientCode)}</span> <span class="badge b-neutral">${g.branches.length} suc.</span> <span style="font-size:11px;color:var(--muted);font-weight:600">${esc(g.clientType)}</span><div style="font-weight:700">${esc(g.clientName)}</div></div>
             <div style="text-align:right"><div class="head-font" style="font-weight:800;font-size:20px;color:var(--primary);line-height:1">${gp}%</div><div style="font-size:11.5px;font-weight:700;color:${falta > 0 ? 'var(--red-text)' : 'var(--green-text)'}">${falta > 0 ? `Falta ${faltaPct}%` : 'Meta cumplida'}</div></div>
           </div>
           <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-top:6px"><span>Fact: <b>${money(g.rTot)}</b></span><span>Obj: <b>${money(g.oTot)}</b></span></div>
@@ -3977,13 +4238,14 @@ async function copyTxt(){
 
     if (State.venSub === 'MAIN') {
       const amtOpts = [
-        ['ALL', 'Todos'],
+        ['ALL', 'Todos los montos'],
         ['ZERO', 'Sin compra ($0)'],
         ['LT_5K', 'Menores a $5,000'],
         ['LT_10K', 'Menores a $10,000'],
         ['GT_50K', 'Superiores a $50,000'],
         ['CUSTOM', 'Monto personalizado'],
       ];
+      const venTypes = ['ALL', ...Array.from(new Set<string>(State.clients.map((c: any) => c.clientType || 'SIN CLASIFICAR'))).sort()];
       return (
         top +
         `
@@ -3991,7 +4253,7 @@ async function copyTxt(){
           <input id="venSearchInput" class="inp" placeholder="Buscar cliente o sucursal..." style="margin-bottom:8px" value="${esc(State.venQ)}" oninput="State.venQ=this.value;updateVentasResultsOnly()" />
           <div class="grid-2" style="margin-bottom:8px">
             <select class="sel" onchange="State.venAmt=this.value;renderTabContent()">${amtOpts.map(([k, l]) => `<option value="${k}" ${State.venAmt === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
-            <button class="btn btn-pri btn-sm" onclick="exportVentasXlsx()">⬇️ Exportar Excel</button>
+            <select class="sel" onchange="State.venType=this.value;renderTabContent()">${venTypes.map((t) => `<option value="${esc(t)}" ${State.venType === t ? 'selected' : ''}>${t === 'ALL' ? 'Todos los tipos' : esc(t)}</option>`).join('')}</select>
           </div>
           ${
             State.venAmt === 'CUSTOM'
@@ -4010,13 +4272,17 @@ async function copyTxt(){
           </div>`
               : ''
           }
-          <button class="btn btn-green btn-sm" style="width:100%" onclick="shareVentasSummary()">📤 Compartir Reporte General</button>
+          <div class="grid-2">
+            <button class="btn btn-pri btn-sm" onclick="exportVentasXlsx()">⬇️ Exportar Excel</button>
+            <button class="btn btn-green btn-sm" onclick="shareVentasSummary()">📤 Compartir General</button>
+          </div>
         </div>
         <div id="venResultsArea">${renderVentasResultsHtml()}</div>`
       );
     }
 
     const dg = computeDesgloseGroups();
+    (window as any)._dgGroupsCache = dg;
     const states = ['ALL', ...Array.from(new Set<string>(State.desglose.map((d: any) => d.state || 'SIN ESTADO'))).sort()];
     const sumT = dg.reduce((s, g) => s + g.total, 0);
     const sum2 = dg.reduce((s, g) => s + g.bgp2w, 0);
@@ -4082,7 +4348,7 @@ async function copyTxt(){
           <button class="btn btn-sec btn-sm" onclick="State.dgDesc=!State.dgDesc;renderTabContent()">Orden: ${State.dgDesc ? 'Mayor ↓' : 'Menor ↑'}</button>
         </div>
         <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;margin-bottom:8px">
-          <input type="checkbox" ${State.dgExpand ? 'checked' : ''} onchange="State.dgExpand=this.checked;renderTabContent()"/> Desglosar por sucursal en cada cliente
+          <input type="checkbox" ${State.dgExpand ? 'checked' : ''} onchange="State.dgExpand=this.checked;if(!this.checked)State.dgExpanded.clear();renderTabContent()"/> Desglosar sucursales en todos los clientes
         </label>
         <div class="grid-2">
           <button class="btn btn-pri btn-sm" onclick="exportDesgloseXlsx()">⬇️ Exportar .xlsx</button>
@@ -4094,18 +4360,140 @@ async function copyTxt(){
         <div class="kpi-box" style="border-top-color:var(--cyan)"><div class="kpi-val">${money(sum3 + sumA)}</div><div class="kpi-lbl">3W + ADV</div></div>
         <div class="kpi-box" style="border-top-color:var(--purple)"><div class="kpi-val" style="color:var(--purple-text)">${money(sumB)}</div><div class="kpi-lbl">BGO (${money(sumT)})</div></div>
       </div>
-      ${dg
-        .map(
-          (g) => `<div class="card purple">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
-          <div><b class="mono" style="color:var(--primary)">${esc(g.clientCode)}</b> <span class="badge b-neutral">${esc(g.state)}</span><div style="font-weight:700">${esc(g.clientName)}</div></div>
-          <div class="head-font" style="font-weight:800;font-size:19px">${money(g.total)}</div>
-        </div>
-        <div style="font-size:12px;color:var(--muted);margin-top:4px">2W: ${money(g.bgp2w)} · 3W: ${money(g.bgp3w)} · ADV: ${money(g.advance)} · BGO: ${money(g.bgo)}</div>
-        ${State.dgExpand && g.branches.length > 1 ? `<div style="margin-top:6px">${g.branches.map((b: any) => `<div class="subcard"><b>${esc(b.branch)}</b><div style="font-size:11.5px;color:var(--muted)">2W: ${money(b.bgp2w)} · 3W: ${money(b.bgp3w)} · ADV: ${money(b.advance)} · BGO: ${money(b.bgo)}</div></div>`).join('')}</div>` : ''}
-      </div>`,
-        )
-        .join('')}`
+      ${
+        dg
+          .map((g, gi) => {
+            const bgpTot = g.bgp2w + g.bgp3w + g.advance;
+            const bgpPct = pctInt(bgpTot, g.total);
+            const bgoPct = pctInt(g.bgo, g.total);
+            const cortePct = sumT > 0 ? pctInt(g.total, sumT) : 0;
+            const exp = State.dgExpand || State.dgExpanded.has(g.clientCode);
+            const tone = g.total >= 50000 ? 'green' : bgpPct >= 50 ? 'cyan' : 'purple';
+            const barCol = g.total >= 50000 ? 'var(--green)' : bgpPct >= 50 ? 'var(--cyan)' : 'var(--purple)';
+            const linesList = [
+              ['BGP 2W', g.bgp2w],
+              ['BGP 3W', g.bgp3w],
+              ['ADVANCE', g.advance],
+              ['BGO', g.bgo],
+            ] as [string, number][];
+            const topLine = [...linesList].sort((a, b) => b[1] - a[1])[0];
+            const dgCliWa = [
+              `*Desglose BGP / BGO · Fecha: ${repDate}*`,
+              `Cliente: *${g.clientCode} - ${g.clientName}* (${g.state})`,
+              `Total: *${money(g.total)}* (${cortePct}% del filtro)`,
+              '',
+              `• BGP 2W: *${money(g.bgp2w)}* (${pctInt(g.bgp2w, g.total)}%)`,
+              `• BGP 3W: *${money(g.bgp3w)}* (${pctInt(g.bgp3w, g.total)}%)`,
+              `• ADVANCE: *${money(g.advance)}* (${pctInt(g.advance, g.total)}%)`,
+              `• BGO: *${money(g.bgo)}* (${pctInt(g.bgo, g.total)}%)`,
+            ].join('\n');
+            (window as any)[`_dgWa_${gi}`] = dgCliWa;
+            (window as any)[`_dgDoc_${gi}`] = {
+              title: 'Desglose BGP / BGO por Cliente',
+              subtitle: `${g.clientCode} · ${g.clientName}`,
+              badge: `${cortePct}% CORTE`,
+              reportDate: repDate,
+              filenameBase: buildDocFilename('AVA', `BGP_BGO_${g.clientCode}`, repDate),
+              text: dgCliWa,
+              meta: [
+                {label: 'Cliente', value: `${g.clientCode} - ${g.clientName}`},
+                {label: 'Estado', value: g.state},
+                {label: 'Fecha del Reporte', value: repDate},
+              ],
+              kpis: [
+                {label: 'BGP 2W', value: money(g.bgp2w), tone: 'primary'},
+                {label: 'BGP 3W', value: money(g.bgp3w), tone: 'cyan'},
+                {label: 'ADVANCE', value: money(g.advance), tone: 'amber'},
+                {label: 'BGO', value: money(g.bgo), tone: 'purple'},
+              ],
+              columns:
+                g.branches.length > 1
+                  ? [
+                      {header: 'Sucursal', align: 'left', widthWeight: 28},
+                      {header: '2W', align: 'right', widthWeight: 14},
+                      {header: '3W', align: 'right', widthWeight: 14},
+                      {header: 'ADV', align: 'right', widthWeight: 14},
+                      {header: 'BGO', align: 'right', widthWeight: 14},
+                      {header: 'Total', align: 'right', widthWeight: 16},
+                    ]
+                  : [
+                      {header: 'Línea', align: 'left', widthWeight: 42},
+                      {header: 'Facturado', align: 'right', widthWeight: 32},
+                      {header: 'Participación', align: 'right', widthWeight: 26},
+                    ],
+              rows:
+                g.branches.length > 1
+                  ? g.branches.map((b: any) => {
+                      const bt = b.bgp2w + b.bgp3w + b.advance + b.bgo;
+                      return [b.branch, money(b.bgp2w), money(b.bgp3w), money(b.advance), money(b.bgo), money(bt)];
+                    })
+                  : linesList.map(([ln, lv]) => [ln, money(lv), `${pctInt(lv, g.total)}%`]),
+              totalRow: {label: 'Total Desglose Cliente', value: money(g.total)},
+            } satisfies ShareDocPayload;
+
+            return `<div class="card ${tone}">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+                <div>
+                  <span class="mono" style="font-weight:800;color:var(--primary)">${esc(g.clientCode)}</span>
+                  <span class="badge b-neutral">${g.branches.length} suc.</span>
+                  <span style="font-size:11px;color:var(--muted);font-weight:600">${esc(g.state)}</span>
+                  <div style="font-weight:700">${esc(g.clientName)}</div>
+                </div>
+                <div style="text-align:right">
+                  <div class="head-font" style="font-weight:800;font-size:20px;color:var(--primary);line-height:1">${money(g.total)}</div>
+                  <div style="font-size:11.5px;font-weight:700;color:var(--muted)">${cortePct}% del corte</div>
+                </div>
+              </div>
+              <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-top:6px"><span>BGP: <b>${money(bgpTot)}</b> (${bgpPct}%)</span><span>BGO: <b>${money(g.bgo)}</b> (${bgoPct}%)</span></div>
+              <div class="progress-track" style="margin:6px 0 4px 0"><div class="progress-fill" style="width:${Math.min(100, bgpPct)}%;background:${barCol}"></div></div>
+              <div style="font-size:12px;font-weight:700;color:var(--primary);margin-bottom:9px">${
+                topLine[1] > 0 ? `Línea principal: ${topLine[0]} (${pctInt(topLine[1], g.total)}%)` : 'Sin movimientos en este corte'
+              }</div>
+              ${renderDesgloseGridHtml(g)}
+              ${
+                g.branches.length > 1
+                  ? `<div class="grid-3">
+                      <button class="btn btn-sec btn-sm" data-code="${esc(g.clientCode)}" onclick="toggleDgExp(this.dataset.code)">${exp ? 'Ocultar' : 'Ver'} Suc. (${g.branches.length})</button>
+                      <button class="btn btn-pri btn-sm" onclick="exportClientDesgloseXlsx(${gi})">⬇️ Excel</button>
+                      <button class="btn btn-green btn-sm" data-code="${esc(g.clientCode)}" onclick="shareViaSystemMenu(window['_dgWa_${gi}'],'Desglose · '+this.dataset.code,window['_dgDoc_${gi}'])">📤 Compartir</button>
+                    </div>`
+                  : `<div class="grid-2">
+                      <button class="btn btn-pri btn-sm" onclick="exportClientDesgloseXlsx(${gi})">⬇️ Excel</button>
+                      <button class="btn btn-green btn-sm" data-code="${esc(g.clientCode)}" onclick="shareViaSystemMenu(window['_dgWa_${gi}'],'Desglose · '+this.dataset.code,window['_dgDoc_${gi}'])">📤 Compartir</button>
+                    </div>`
+              }
+              ${
+                exp && g.branches.length > 1
+                  ? `<div class="ven-branch-section">
+                      <div class="ven-branch-title">DESGLOSE POR SUCURSAL (${g.branches.length})</div>
+                      ${g.branches
+                        .map((b: any) => {
+                          const bTot = b.bgp2w + b.bgp3w + b.advance + b.bgo;
+                          const bShare = pctInt(bTot, g.total);
+                          const bBgp = b.bgp2w + b.bgp3w + b.advance;
+                          const bBgpPct = pctInt(bBgp, bTot);
+                          const bCol = bBgpPct >= 50 ? 'var(--cyan)' : 'var(--purple)';
+                          return `<div class="ven-branch-card">
+                            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+                              <div style="font-weight:800;font-size:13.5px">${esc(b.branch)}</div>
+                              <div style="text-align:right;flex-shrink:0">
+                                <div class="head-font" style="font-weight:800;font-size:16px;color:var(--primary);line-height:1">${money(bTot)}</div>
+                                <div style="font-size:11px;font-weight:700;color:var(--muted)">${bShare}% del cliente</div>
+                              </div>
+                            </div>
+                            <div style="font-size:12px;color:var(--muted);margin:4px 0">BGP: <b>${money(bBgp)}</b> (${bBgpPct}%) · BGO: <b>${money(b.bgo)}</b> (${pctInt(b.bgo, bTot)}%)</div>
+                            <div class="progress-track" style="height:6px;margin-bottom:8px"><div class="progress-fill" style="width:${Math.min(100, bBgpPct)}%;background:${bCol}"></div></div>
+                            ${renderDesgloseGridHtml({...b, total: bTot})}
+                          </div>`;
+                        })
+                        .join('')}
+                    </div>`
+                  : ''
+              }
+            </div>`;
+          })
+          .join('') || `<div class="empty-box">Sin clientes que coincidan con este filtro.</div>`
+      }`
     );
   }
 
@@ -4121,6 +4509,7 @@ async function copyTxt(){
     const all = Array.from(byCli.entries()).map(([code, rows]) => ({
       clientCode: code,
       clientName: cMap.get(code)?.name || rows[0].clientName,
+      clientType: cMap.get(code)?.clientType || 'SIN CLASIFICAR',
       oRef: rows.reduce((s, x) => s + (x.oRef || 0), 0),
       oMan: rows.reduce((s, x) => s + (x.oMan || 0), 0),
       oDes: rows.reduce((s, x) => s + (x.oDes || 0), 0),
@@ -4135,14 +4524,31 @@ async function copyTxt(){
     }));
     if (['ZERO', 'LT_5K', 'LT_10K', 'CUSTOM'].includes(State.venAmt)) {
       State.clients.forEach((c: any) => {
-        if (!byCli.has(c.code)) all.push({clientCode: c.code, clientName: c.name, oRef: 0, oMan: 0, oDes: 0, oLub: 0, oTot: 0, rTot: 0, rRef: 0, rMan: 0, rDes: 0, rLub: 0, branches: []});
+        if (!byCli.has(c.code))
+          all.push({
+            clientCode: c.code,
+            clientName: c.name,
+            clientType: c.clientType || 'SIN CLASIFICAR',
+            oRef: 0,
+            oMan: 0,
+            oDes: 0,
+            oLub: 0,
+            oTot: 0,
+            rTot: 0,
+            rRef: 0,
+            rMan: 0,
+            rDes: 0,
+            rLub: 0,
+            branches: [],
+          });
       });
     }
     const q = norm(State.venQ);
     const cv = numVal(State.venCustomVal);
     return all
       .filter((g) => {
-        if (q && !norm(`${g.clientCode} ${g.clientName} ${g.branches.map((b: any) => b.branch).join(' ')}`).includes(q)) return false;
+        if (State.venType !== 'ALL' && g.clientType !== State.venType) return false;
+        if (q && !norm(`${g.clientCode} ${g.clientName} ${g.clientType} ${g.branches.map((b: any) => b.branch).join(' ')}`).includes(q)) return false;
         switch (State.venAmt) {
           case 'ZERO':
             return g.rTot <= 0.001;
@@ -4159,6 +4565,42 @@ async function copyTxt(){
         }
       })
       .sort((a, b) => b.rTot - a.rTot);
+  }
+  function toggleDgExp(code: string) {
+    if (State.dgExpanded.has(code)) State.dgExpanded.delete(code);
+    else State.dgExpanded.add(code);
+    preserveScrollRender();
+  }
+  async function exportClientDesgloseXlsx(gi: number) {
+    const groups = (window as any)._dgGroupsCache || computeDesgloseGroups();
+    const g = groups[gi];
+    if (!g) return toast('Cliente no encontrado');
+    const xlsxLib = await loadXlsxLib().catch(() => null);
+    if (!xlsxLib) return toast('No se pudo cargar el módulo Excel');
+    const repDate = getVentasReportDate();
+    const wb = xlsxLib.utils.book_new();
+    const summaryRows = [
+      ['Desglose BGP / BGO por Cliente', `Fecha del reporte: ${repDate}`],
+      ['Cliente', `${g.clientCode} - ${g.clientName}`],
+      [],
+      ['Línea', 'Facturado', 'Participación %'],
+      ['BGP 2W', g.bgp2w, `${pctInt(g.bgp2w, g.total)}%`],
+      ['BGP 3W', g.bgp3w, `${pctInt(g.bgp3w, g.total)}%`],
+      ['ADVANCE', g.advance, `${pctInt(g.advance, g.total)}%`],
+      ['BGO', g.bgo, `${pctInt(g.bgo, g.total)}%`],
+      ['TOTAL', g.total, '100%'],
+    ];
+    xlsxLib.utils.book_append_sheet(wb, xlsxLib.utils.aoa_to_sheet(summaryRows), 'Resumen_Lineas');
+    if (g.branches?.length) {
+      const brSheet = [
+        ['Desglose BGP / BGO · Sucursales', `Fecha del reporte: ${repDate}`],
+        [],
+        ['Sucursal', 'BGP 2W', 'BGP 3W', 'ADVANCE', 'BGO', 'Total'],
+        ...g.branches.map((b: any) => [b.branch, b.bgp2w, b.bgp3w, b.advance, b.bgo, b.bgp2w + b.bgp3w + b.advance + b.bgo]),
+      ];
+      xlsxLib.utils.book_append_sheet(wb, xlsxLib.utils.aoa_to_sheet(brSheet), 'Sucursales');
+    }
+    await saveWorkbookXlsx(wb, `${buildDocFilename('AVA', `BGP_BGO_${g.clientCode}`, repDate)}.xlsx`, xlsxLib);
   }
   function toggleVenExp(code: string) {
     if (State.venExpanded.has(code)) State.venExpanded.delete(code);
@@ -5030,7 +5472,7 @@ async function copyTxt(){
     openModal(`
       <div class="sec-head"><h3 class="sec-title">INFORMACIÓN DE LA APLICACIÓN</h3><button class="btn btn-sec btn-sm" onclick="closeModal()">✕</button></div>
       <div class="subcard">
-        <div style="display:flex;justify-content:space-between"><span>Nombre</span><b>MD SUITE MCL V5.1</b></div><div class="divider"></div>
+        <div style="display:flex;justify-content:space-between"><span>Nombre</span><b>MD SUITE MCL V5.2</b></div><div class="divider"></div>
         <div style="display:flex;justify-content:space-between"><span>Marca</span><b>Refacciones MD</b></div><div class="divider"></div>
         <div style="display:flex;justify-content:space-between"><span>Usuario Activo</span><b class="mono">${esc(activeUserSignature())}</b></div><div class="divider"></div>
         <div style="display:flex;justify-content:space-between"><span>Seguridad</span><b style="color:var(--green-text)">100% Local · PBKDF2</b></div><div class="divider"></div>
@@ -5106,7 +5548,7 @@ async function copyTxt(){
 
       <div class="subcard" style="text-align:center;background:linear-gradient(135deg,rgba(11,94,215,.12),rgba(0,180,216,.14))">
         <span class="badge b-info">CRÉDITOS DE DESARROLLO</span>
-        <div class="head-font" style="font-size:20px;font-weight:800;margin-top:4px">MCL & GEMINI</div>
+        <div class="head-font" style="font-size:20px;font-weight:800;margin-top:4px">MCL & AIS</div>
       </div>`);
   }
   function unlockAdminKeyGen() {
@@ -5132,7 +5574,7 @@ async function copyTxt(){
     (window as any)._genMsg = msg;
     (window as any)._genDoc = {
       title: 'Llave de Activación Autorizada',
-      subtitle: 'Credencial de Acceso · MD SUITE MCL V5.1',
+      subtitle: 'Credencial de Acceso · MD SUITE MCL V5.2',
       badge: u,
       filenameBase: buildDocFilename('LLA', u),
       text: msg,
@@ -5227,6 +5669,11 @@ async function copyTxt(){
     exportCobConcentradoXlsx,
     openCobMailTableModal,
     buildMailTable,
+    preserveScrollRender,
+    toggleMailDocSelection,
+    toggleMailSelectList,
+    clearMailSelection,
+    updateMailDocSearchOnly,
     copyHtmlTable,
     sendMailTableToOutlook,
     launchOutlookHtmlMode,
@@ -5247,10 +5694,12 @@ async function copyTxt(){
     shareBranchReport,
     shareDesgloseSummary,
     toggleVenExp,
+    toggleDgExp,
     exportVentasXlsx,
     exportClientVentasXlsx,
     exportBranchVentasXlsx,
     exportDesgloseXlsx,
+    exportClientDesgloseXlsx,
     appendQuickClient,
     saveBulkClients,
     restoreDefaultClients,
