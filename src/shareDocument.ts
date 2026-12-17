@@ -16,6 +16,18 @@ interface OutlookMailerNativePlugin {
 
 const OutlookMailer = registerPlugin<OutlookMailerNativePlugin>('OutlookMailer');
 
+interface WidgetBridgeNativePlugin {
+  updateVentasWidget(options: {
+    facturado: string;
+    objetivo: string;
+    avancePct: number;
+    reportDate: string;
+  }): Promise<{updated: boolean}>;
+  consumePendingAction(): Promise<{tab?: string}>;
+}
+
+const WidgetBridge = registerPlugin<WidgetBridgeNativePlugin>('WidgetBridge');
+
 let xlsxLibCache: any = null;
 export async function loadXlsxLib(): Promise<any> {
   if (xlsxLibCache) return xlsxLibCache;
@@ -1220,6 +1232,96 @@ function triggerHiddenLink(href: string, targetBlank = false) {
   document.body.removeChild(a);
 }
 
+function execDomHtmlCopy(html: string): boolean {
+  try {
+    const holder = document.createElement('div');
+    holder.setAttribute('contenteditable', 'true');
+    holder.style.position = 'fixed';
+    holder.style.left = '-9999px';
+    holder.style.top = '0';
+    holder.style.opacity = '0';
+    holder.style.pointerEvents = 'none';
+    holder.style.background = '#ffffff';
+    holder.style.color = '#10223B';
+    holder.style.fontFamily = 'Arial, sans-serif';
+    holder.innerHTML = html;
+    document.body.appendChild(holder);
+
+    const sel = window.getSelection();
+    const prevRanges: Range[] = [];
+    if (sel) {
+      for (let i = 0; i < sel.rangeCount; i++) prevRanges.push(sel.getRangeAt(i));
+      sel.removeAllRanges();
+      const range = document.createRange();
+      range.selectNodeContents(holder);
+      sel.addRange(range);
+    }
+
+    const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
+
+    if (sel) {
+      sel.removeAllRanges();
+      for (const r of prevRanges) {
+        try {
+          sel.addRange(r);
+        } catch (_) {}
+      }
+    }
+    document.body.removeChild(holder);
+    return !!ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+export async function copyRichHtmlToClipboard(html: string, plain: string): Promise<'html' | 'plain' | false> {
+  const cleanHtml = String(html || '').trim();
+  const cleanPlain = String(plain || '');
+  if (!cleanHtml) {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(cleanPlain);
+        return 'plain';
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  const fragmentHtml = cleanHtml.includes('<!--StartFragment-->')
+    ? cleanHtml
+    : `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><!--StartFragment-->${cleanHtml}<!--EndFragment--></body></html>`;
+  const isAndroid = /android/i.test(navigator.userAgent || '');
+
+  if (isAndroid && execDomHtmlCopy(cleanHtml)) {
+    return 'html';
+  }
+
+  try {
+    if (navigator.clipboard && (window as any).ClipboardItem) {
+      const CItem = (window as any).ClipboardItem;
+      await navigator.clipboard.write([
+        new CItem({
+          'text/html': new Blob([fragmentHtml], {type: 'text/html'}),
+          'text/plain': new Blob([cleanPlain], {type: 'text/plain'}),
+        }),
+      ]);
+      return 'html';
+    }
+  } catch (_) {}
+
+  if (!isAndroid && execDomHtmlCopy(cleanHtml)) {
+    return 'html';
+  }
+
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(cleanPlain);
+      return 'plain';
+    }
+  } catch (_) {}
+  return false;
+}
+
 export async function openOutlookCompose(options: {
   subject: string;
   plainBody: string;
@@ -1228,6 +1330,7 @@ export async function openOutlookCompose(options: {
   clipboardHtml?: string;
   attachmentFile?: File;
   preferHtmlIntent?: boolean;
+  webTarget?: 'office' | 'live' | 'share';
   feedbackToast: (msg: string) => void;
 }): Promise<void> {
   const {
@@ -1238,6 +1341,7 @@ export async function openOutlookCompose(options: {
     clipboardHtml = htmlBody,
     attachmentFile,
     preferHtmlIntent = false,
+    webTarget = 'office',
     feedbackToast,
   } = options;
 
@@ -1294,22 +1398,8 @@ export async function openOutlookCompose(options: {
     }
   }
 
-  let copiedWeb = false;
-  try {
-    if (navigator.clipboard && (window as any).ClipboardItem && clipboardHtml) {
-      const CItem = (window as any).ClipboardItem;
-      await navigator.clipboard.write([
-        new CItem({
-          'text/html': new Blob([clipboardHtml], {type: 'text/html'}),
-          'text/plain': new Blob([clipboardPlain], {type: 'text/plain'}),
-        }),
-      ]);
-      copiedWeb = true;
-    } else if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(clipboardPlain);
-      copiedWeb = true;
-    }
-  } catch (_) {}
+  const copiedMode = await copyRichHtmlToClipboard(clipboardHtml, clipboardPlain);
+  const copiedWeb = copiedMode !== false;
 
   if (attachmentFile) {
     await shareFileWithFallback(attachmentFile, subject, feedbackToast);
@@ -1318,11 +1408,21 @@ export async function openOutlookCompose(options: {
 
   const ua = navigator.userAgent || '';
   const safeBody = encodeURIComponent(plainBody).length > 1650 ? plainBody.slice(0, 900) : plainBody;
-  const outlookWebUrl = `https://outlook.office.com/mail/deeplink/compose?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(safeBody)}`;
+  const outlookOfficeUrl = `https://outlook.office.com/mail/deeplink/compose?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(safeBody)}`;
+  const outlookLiveUrl = `https://outlook.live.com/mail/0/deeplink/compose?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(safeBody)}`;
+  const outlookWebUrl = webTarget === 'live' ? outlookLiveUrl : outlookOfficeUrl;
 
   if (/android/i.test(ua)) {
-    const intentUrl = `intent:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(safeBody)}#Intent;scheme=mailto;action=android.intent.action.SENDTO;package=com.microsoft.office.outlook;S.browser_fallback_url=${encodeURIComponent(outlookWebUrl)};end;`;
-    triggerHiddenLink(intentUrl);
+    if (webTarget === 'share') {
+      await shareTextWithFallback(subject, plainBody, feedbackToast);
+      return;
+    }
+    const androidSchemeUrl = `ms-outlook://emails/new?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(safeBody)}`;
+    const isFirefoxAndroid = /firefox/i.test(ua);
+    const androidTarget = isFirefoxAndroid
+      ? androidSchemeUrl
+      : `intent://emails/new?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(safeBody)}#Intent;scheme=ms-outlook;S.browser_fallback_url=${encodeURIComponent(outlookWebUrl)};end;`;
+    triggerHiddenLink(androidTarget);
     feedbackToast(
       copiedWeb
         ? 'Abriendo Microsoft Outlook · Toca Pegar debajo del texto para insertar la tabla'
@@ -1332,6 +1432,10 @@ export async function openOutlookCompose(options: {
   }
 
   if (/iPad|iPhone|iPod/i.test(ua)) {
+    if (webTarget === 'share') {
+      await shareTextWithFallback(subject, plainBody, feedbackToast);
+      return;
+    }
     const iosUrl = `ms-outlook://compose?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(safeBody)}`;
     triggerHiddenLink(iosUrl);
     feedbackToast(
@@ -1342,11 +1446,45 @@ export async function openOutlookCompose(options: {
     return;
   }
 
-  triggerHiddenLink(`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(safeBody)}`);
+  if (webTarget === 'share') {
+    triggerHiddenLink(`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(safeBody)}`);
+    feedbackToast(
+      copiedWeb
+        ? 'Abriendo correo del equipo · Tabla HTML copiada (Ctrl+V para pegar con formato)'
+        : 'Abriendo aplicación de correo',
+    );
+    return;
+  }
+
+  triggerHiddenLink(outlookWebUrl, true);
   feedbackToast(
     copiedWeb
-      ? 'Abriendo correo · Tabla HTML copiada (Ctrl+V para pegar con formato)'
-      : 'Abriendo cliente de correo',
+      ? 'Abriendo Outlook Web · Tabla HTML copiada (Ctrl+V para pegar con formato)'
+      : 'Abriendo Outlook Web',
   );
+}
+
+export async function updateAndroidVentasWidget(payload: {
+  facturado: string;
+  objetivo: string;
+  avancePct: number;
+  reportDate: string;
+}): Promise<void> {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return;
+  try {
+    await WidgetBridge.updateVentasWidget(payload);
+  } catch {
+    // Web/plugin fallback safe no-op
+  }
+}
+
+export async function consumeAndroidWidgetTab(): Promise<string> {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return '';
+  try {
+    const res = await WidgetBridge.consumePendingAction();
+    return String(res?.tab || '').trim().toLowerCase();
+  } catch {
+    return '';
+  }
 }
 

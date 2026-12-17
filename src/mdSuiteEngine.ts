@@ -4,6 +4,8 @@
 
 import {
   buildFallbackDocFromText,
+  consumeAndroidWidgetTab,
+  copyRichHtmlToClipboard,
   dataUrlToFileSync,
   downloadBlobUniversal,
   formatShortDateEs,
@@ -14,6 +16,7 @@ import {
   renderSharePngDataUrl,
   shareFileWithFallback,
   shareTextWithFallback,
+  updateAndroidVentasWidget,
   type ShareDocPayload,
 } from './shareDocument';
 import {
@@ -170,7 +173,7 @@ export function initMdSuite() {
     pubCart: new Map(),
 
     cobSub: 'FILTRO',
-    cobPeriod: 'ALL',
+    cobPeriod: 'DAY',
     cobDays: [],
     cobStart: '',
     cobEnd: '',
@@ -189,8 +192,9 @@ export function initMdSuite() {
     mailPaste: '',
     mailRes: null,
 
-    envPeriod: 'ALL',
+    envPeriod: 'DAY',
     envCarrier: 'ALL',
+    envStatusFilter: 'ALL',
     envDate: '',
     envMonth: '',
     envSearch: '',
@@ -229,8 +233,23 @@ export function initMdSuite() {
     return Number.isFinite(n) ? n : 0;
   };
   const pctInt = (r: number, o: number) => (o > 0 ? Math.round((r / o) * 100) : 0);
-  const todayISO = () => new Date().toISOString().slice(0, 10);
+  const todayISO = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
   const currentYM = () => todayISO().slice(0, 7);
+  let _lastTodayISO = todayISO();
+  function syncDefaultDates(force = false) {
+    const t = todayISO();
+    const ym = currentYM();
+    const dayChanged = t !== _lastTodayISO;
+    if (force || dayChanged || !State.cobStart) State.cobStart = t;
+    if (force || dayChanged || !State.cobEnd) State.cobEnd = t;
+    if (force || dayChanged || !State.cobMonth) State.cobMonth = ym;
+    if (force || dayChanged || !State.envDate) State.envDate = t;
+    if (force || dayChanged || !State.envMonth) State.envMonth = ym;
+    if (dayChanged) _lastTodayISO = t;
+  }
   const nowStamp = () => new Date().toLocaleString('es-MX');
 
   function excelDateToISO(raw: any) {
@@ -240,12 +259,23 @@ export function initMdSuite() {
     const n = Number(s);
     if (!isNaN(n) && n > 20000 && n < 90000) {
       const dt = new Date(Math.round((n - 25569) * 86400 * 1000));
-      return dt.toISOString().slice(0, 10);
+      if (!isNaN(dt.getTime())) return dt.toISOString().slice(0, 10);
     }
-    const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (iso) return iso[0];
+    const iso = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+    if (iso) {
+      const y = iso[1], m = iso[2].padStart(2, '0'), d = iso[3].padStart(2, '0');
+      if (+m >= 1 && +m <= 12 && +d >= 1 && +d <= 31) return `${y}-${m}-${d}`;
+    }
     const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
-    if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+    if (dmy) {
+      const d = dmy[1].padStart(2, '0'), m = dmy[2].padStart(2, '0'), y = dmy[3];
+      if (+m >= 1 && +m <= 12 && +d >= 1 && +d <= 31) return `${y}-${m}-${d}`;
+    }
+    const dmy2 = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2})(?:\s|$)/);
+    if (dmy2) {
+      const d = dmy2[1].padStart(2, '0'), m = dmy2[2].padStart(2, '0'), y = `20${dmy2[3]}`;
+      if (+m >= 1 && +m <= 12 && +d >= 1 && +d <= 31) return `${y}-${m}-${d}`;
+    }
     return s.slice(0, 10);
   }
   function formatDMY(raw: any) {
@@ -556,11 +586,43 @@ export function initMdSuite() {
       saveKey(LS_KEYS.DESGLOSE, State.desglose);
       saveKey(LS_KEYS.META, State.meta);
     }
-    State.cobStart = todayISO();
-    State.cobEnd = todayISO();
-    State.cobMonth = currentYM();
-    State.envDate = todayISO();
-    State.envMonth = currentYM();
+    syncDefaultDates(true);
+    syncAndroidWidget();
+  }
+  function computeGlobalVentasWidgetPayload() {
+    const cSet = new Set<string>(State.clients.map((c: any) => String(c.code || '').toUpperCase()));
+    let totFac = 0;
+    let totObj = 0;
+    for (const r of State.sales) {
+      if (cSet.has(String(r.clientCode || '').toUpperCase())) {
+        totFac += Number(r.rTot || 0);
+        totObj += Number(r.oTot || 0);
+      }
+    }
+    const pct = pctInt(totFac, totObj);
+    const fmtWidgetMoney = (n: number) => '$' + Math.round(Number.isFinite(n) ? n : 0).toLocaleString('en-US');
+    return {
+      facturado: fmtWidgetMoney(totFac),
+      objetivo: fmtWidgetMoney(totObj),
+      avancePct: pct,
+      reportDate: getVentasReportDate(),
+    };
+  }
+  let _widgetSyncPending = false;
+  function syncAndroidWidget() {
+    if (_widgetSyncPending) return;
+    _widgetSyncPending = true;
+    setTimeout(() => {
+      _widgetSyncPending = false;
+      void updateAndroidVentasWidget(computeGlobalVentasWidgetPayload());
+    }, 60);
+  }
+  const VALID_WIDGET_TABS = new Set(['existencias', 'cobranza', 'envios', 'ventas', 'clientes', 'cargas']);
+  async function applyPendingWidgetNavigation() {
+    const tab = await consumeAndroidWidgetTab();
+    if (tab && VALID_WIDGET_TABS.has(tab) && isSessionValid()) {
+      if (State.tab !== tab) selectTab(tab);
+    }
   }
   function saveKey(lsKey: string, val: any): boolean {
     try {
@@ -906,6 +968,8 @@ export function initMdSuite() {
       renderNavigation();
       renderTabContent();
       startDemoWatcher();
+      syncAndroidWidget();
+      void applyPendingWidgetNavigation();
     }
   }
   function switchLoginView(showActivate: boolean) {
@@ -1122,13 +1186,41 @@ export function initMdSuite() {
 
   // ---------- Navegación ----------
   const NAV_TABS = [
-    {id: 'existencias', label: 'Existencias', ico: '🔍'},
-    {id: 'cobranza', label: 'Cobranza', ico: '🧾'},
-    {id: 'envios', label: 'Envíos', ico: '🚚'},
-    {id: 'ventas', label: 'Ventas', ico: '📊'},
-    {id: 'clientes', label: 'Clientes', ico: '👥'},
-    {id: 'cargas', label: 'Cargas', ico: '☁️'},
+    {
+      id: 'existencias',
+      label: 'Existencias',
+      svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.5,14h-0.79l-0.28,-0.27A6.471,6.471 0,0 0,16 9.5A6.5,6.5 0,1 0,9.5 16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 5,11.99 5,9.5S7.01,5 9.5,5S14,7.01 14,9.5S11.99,14 9.5,14z"/></svg>',
+    },
+    {
+      id: 'cobranza',
+      label: 'Cobranza',
+      svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18,17H6v-2h12v2zM18,13H6v-2h12v2zM18,9H6V7h12v2zM3,22l1.5,-1.5L6,22l1.5,-1.5L9,22l1.5,-1.5L12,22l1.5,-1.5L15,22l1.5,-1.5L18,22l1.5,-1.5L21,22V2l-1.5,1.5L18,2l-1.5,1.5L15,2l-1.5,1.5L12,2l-1.5,1.5L9,2L7.5,3.5L6,2L4.5,3.5L3,2v20z"/></svg>',
+    },
+    {
+      id: 'envios',
+      label: 'Envíos',
+      svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20,8h-3V4H3C1.9,4 1,4.9 1,6v11h2c0,1.66 1.34,3 3,3s3,-1.34 3,-3h6c0,1.66 1.34,3 3,3s3,-1.34 3,-3h2v-5L20,8zM6,18.5c-0.83,0 -1.5,-0.67 -1.5,-1.5s0.67,-1.5 1.5,-1.5s1.5,0.67 1.5,1.5S6.83,18.5 6,18.5zM19.5,9.5l1.96,2.5H17V9.5H19.5zM18,18.5c-0.83,0 -1.5,-0.67 -1.5,-1.5s0.67,-1.5 1.5,-1.5s1.5,0.67 1.5,1.5S18.83,18.5 18,18.5z"/></svg>',
+    },
+    {
+      id: 'ventas',
+      label: 'Ventas',
+      svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5,9.2h3V19H5V9.2zM10.6,5h2.8v14h-2.8V5zm5.6,8H19v6h-2.8v-6z"/></svg>',
+    },
+    {
+      id: 'clientes',
+      label: 'Clientes',
+      svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16,11c1.66,0 2.99,-1.34 2.99,-3S17.66,5 16,5c-1.66,0 -3,1.34 -3,3s1.34,3 3,3zM8,11c1.66,0 2.99,-1.34 2.99,-3S9.66,5 8,5C6.34,5 5,6.34 5,8s1.34,3 3,3zM8,13c-2.33,0 -7,1.17 -7,3.5V19h14v-2.5c0,-2.33 -4.67,-3.5 -7,-3.5zM16,13c-0.29,0 -0.62,0.02 -0.97,0.05c1.16,0.84 1.97,1.97 1.97,3.45V19h6v-2.5c0,-2.33 -4.67,-3.5 -7,-3.5z"/></svg>',
+    },
+    {
+      id: 'cargas',
+      label: 'Cargas',
+      svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19.35,10.04A7.49,7.49 0,0 0,12 4C9.11,4 6.6,5.64 5.35,8.04A5.994,5.994 0,0 0,0 14c0,3.31 2.69,6 6,6h13c2.76,0 5,-2.24 5,-5c0,-2.64 -2.05,-4.78 -4.65,-4.96zM14,13v4h-4v-4H7l5,-5l5,5h-3z"/></svg>',
+    },
   ];
+  function modIconTile(tabId: string) {
+    const tab = NAV_TABS.find((t) => t.id === tabId);
+    return tab ? `<span class="mod-ico-tile">${tab.svg}</span>` : '';
+  }
   function updateTopBar() {
     let badge = 'Local';
     if (State.auth.isDemo) {
@@ -1146,8 +1238,8 @@ export function initMdSuite() {
     const makeBtns = () =>
       NAV_TABS.map(
         (t) => `
-      <button class="nav-btn ${State.tab === t.id ? 'active' : ''}" onclick="selectTab('${t.id}')">
-        <span class="ico">${t.ico}</span><span>${t.label}</span>
+      <button class="nav-btn ${State.tab === t.id ? 'active' : ''}" data-tab="${t.id}" onclick="selectTab('${t.id}')">
+        <span class="ico">${t.svg}</span><span>${t.label}</span>
       </button>`,
       ).join('');
     const nb = document.getElementById('navBar');
@@ -1200,6 +1292,7 @@ export function initMdSuite() {
 
   // ---------- Renderizador Principal de Pestañas ----------
   function renderTabContent() {
+    syncDefaultDates(false);
     const root = document.getElementById('tabContent');
     if (!root) return;
     switch (State.tab) {
@@ -1230,8 +1323,8 @@ export function initMdSuite() {
   function renderExistencias() {
     const actLbl = State.meta.exActStamp ? `ACT: ${State.meta.exActStamp}` : 'ACT: No Actualizado';
     const header = `
-      <div class="legend-banner">
-        <div><b>Última carga (Existencias):</b> <span style="color:var(--muted)">${esc(State.meta.exMeta || '')}</span></div>
+      <div class="legend-banner mod-banner-existencias">
+        <div class="mod-banner-left">${modIconTile('existencias')}<div><b>Última carga (Existencias):</b> <span style="color:var(--muted)">${esc(State.meta.exMeta || '')}</span></div></div>
         <span class="badge b-info">${esc(actLbl)}</span>
       </div>
       <div class="seg-tabs">
@@ -2617,26 +2710,27 @@ async function copyTxt(){
   ============================================================================ */
   function renderCobranza() {
     const header = `
-      <div class="legend-banner"><div><b>Última carga (Cobranza):</b> <span style="color:var(--muted)">${esc(State.meta.cobMeta || '')}</span></div></div>
+      <div class="legend-banner mod-banner-cobranza"><div class="mod-banner-left">${modIconTile('cobranza')}<div><b>Última carga (Cobranza):</b> <span style="color:var(--muted)">${esc(State.meta.cobMeta || '')}</span></div></div><span class="badge b-purple">Cobranza</span></div>
       <div class="seg-tabs">
         <button class="seg-tab ${State.cobSub === 'FILTRO' ? 'active' : ''}" onclick="State.cobSub='FILTRO';renderTabContent()">Documentos por Cobrar</button>
         <button class="seg-tab ${State.cobSub === 'CORREO' ? 'active' : ''}" onclick="State.cobSub='CORREO';renderTabContent()">Tabla para Correo</button>
       </div>`;
 
     if (State.cobSub === 'FILTRO') {
+      syncDefaultDates(false);
       const periodBlock =
         State.cobPeriod === 'ALL'
           ? ''
           : State.cobPeriod === 'DAY'
             ? `
         <div class="grid-2" style="margin-bottom:8px">
-          <div><label class="field-lbl">Inicio</label><input class="inp" type="date" value="${esc(State.cobStart)}" onchange="State.cobStart=this.value"/></div>
-          <div><label class="field-lbl">Fin</label><input class="inp" type="date" value="${esc(State.cobEnd)}" onchange="State.cobEnd=this.value"/></div>
+          <div><label class="field-lbl">Inicio</label><input class="inp" type="date" value="${esc(State.cobStart)}" onchange="State.cobStart=this.value||todayISO()"/></div>
+          <div><label class="field-lbl">Fin</label><input class="inp" type="date" value="${esc(State.cobEnd)}" onchange="State.cobEnd=this.value||todayISO()"/></div>
         </div>
         <button class="btn btn-sec btn-sm" style="width:100%;margin-bottom:6px" onclick="addCobDays()">+ Agregar Día / Rango (máx. 6)</button>
         <div class="chip-scroll">${State.cobDays.map((d: string) => `<button class="chip active" data-day="${esc(d)}" onclick="State.cobDays=State.cobDays.filter(x=>x!==this.dataset.day);renderTabContent()">${formatDMY(d)} ✕</button>`).join('')}</div>
       `
-            : `<div style="margin-bottom:8px"><label class="field-lbl">Mes (YYYY-MM)</label><input class="inp" type="month" value="${esc(State.cobMonth)}" onchange="State.cobMonth=this.value"/></div>`;
+            : `<div style="margin-bottom:8px"><label class="field-lbl">Mes (YYYY-MM)</label><input class="inp" type="month" value="${esc(State.cobMonth)}" onchange="State.cobMonth=this.value||currentYM()"/></div>`;
 
       const res = State.cobRes;
       const selDocs = getSelectedCobDocs(State.receivables);
@@ -2690,7 +2784,7 @@ async function copyTxt(){
       const resHtml = !res
         ? `${selExportCardHtml}<div class="empty-box">Configura tus filtros y pulsa <b>Aplicar Filtro y Generar</b>.</div>`
         : !res.allFiltered.length
-          ? `${selExportCardHtml}<div class="empty-box">No hay documentos para tus clientes con ese filtro.</div>`
+          ? `${selExportCardHtml}<div class="empty-box"><div>No hay documentos para tus clientes con ese filtro.</div>${State.cobPeriod !== 'ALL' ? `<button type="button" class="btn btn-sec btn-sm" style="margin-top:8px" onclick="State.cobPeriod='ALL';runCobFilter()">Buscar en Todas las Fechas (TODO)</button>` : ''}</div>`
           : `
           <div class="kpi-row">
             <div class="kpi-box"><div class="kpi-val">${res.grouped.length}</div><div class="kpi-lbl">Clientes</div></div>
@@ -2753,16 +2847,27 @@ async function copyTxt(){
             </div>
           </div>`;
             })
-            .join('')}`;
+            .join('')}
+          <div class="card">
+            <div class="sec-head" style="margin-bottom:6px">
+              <div>
+                <h3 class="sec-title">LISTADO SIMPLE (ENTREGA Y CLIENTE)</h3>
+                <div style="font-size:11.5px;color:var(--muted)">Texto simple listo para copiar y pegar</div>
+              </div>
+              <span class="badge b-neutral">${res.allFiltered.length} ${res.allFiltered.length === 1 ? 'fila' : 'filas'}</span>
+            </div>
+            <textarea class="inp mono" readonly rows="${Math.min(14, Math.max(3, res.allFiltered.length))}" onclick="this.select()" style="resize:vertical;line-height:1.45;font-size:12px;margin-bottom:8px">${esc(res.simpleListText || buildSimpleDeliveryListText(res.allFiltered))}</textarea>
+            <button type="button" class="btn btn-pri btn-sm" style="width:100%" onclick="copyCobSimpleList('FILTER')">📋 Copiar Listado Simple</button>
+          </div>`;
 
       return (
         header +
         `<div class="split-2">
-        <div class="card">
+        <div class="card purple">
           <div class="seg-tabs">
             <button class="seg-tab ${State.cobPeriod === 'ALL' ? 'active' : ''}" onclick="State.cobPeriod='ALL';renderTabContent()">TODO</button>
-            <button class="seg-tab ${State.cobPeriod === 'DAY' ? 'active' : ''}" onclick="State.cobPeriod='DAY';renderTabContent()">POR DÍA</button>
-            <button class="seg-tab ${State.cobPeriod === 'MONTH' ? 'active' : ''}" onclick="State.cobPeriod='MONTH';renderTabContent()">POR MES</button>
+            <button class="seg-tab ${State.cobPeriod === 'DAY' ? 'active' : ''}" onclick="State.cobPeriod='DAY';State.cobStart=todayISO();State.cobEnd=todayISO();renderTabContent()">POR DÍA</button>
+            <button class="seg-tab ${State.cobPeriod === 'MONTH' ? 'active' : ''}" onclick="State.cobPeriod='MONTH';State.cobMonth=State.cobMonth||currentYM();renderTabContent()">POR MES</button>
           </div>
           ${periodBlock}
           <div class="grid-2" style="margin-bottom:10px">
@@ -3062,6 +3167,7 @@ async function copyTxt(){
     const pasteLines = sorted.map((d: any) =>
       [d.clientCode, cMap.get(d.clientCode) || d.clientName, d.serie, d.docNumber, formatDMY(d.docDate), money(d.amount), d.reference || ''].join('\t'),
     );
+    const simpleListText = buildSimpleDeliveryListText(sorted);
 
     return {
       groups,
@@ -3085,6 +3191,7 @@ async function copyTxt(){
         htmlTable: previewHtmlTable,
         emailHtmlTable,
         plainText,
+        simpleListText,
         hdrs: mailHdrs,
       },
       pasteText: pasteLines.join('\n'),
@@ -3267,6 +3374,16 @@ async function copyTxt(){
   function renderMailPreviewHtml(): string {
     const mr = State.mailRes;
     if (!mr) return '';
+    const simpleListText =
+      mr.simpleListText ||
+      (mr.rows || [])
+        .map((r: string[]) => {
+          const doc = String(r[3] || '').trim();
+          const cli = String(r[1] || r[0] || '').trim();
+          return doc && cli ? `${doc} - ${cli}` : doc || cli;
+        })
+        .filter(Boolean)
+        .join('\n');
     return `<div class="card green">
       <div class="sec-head"><h3 class="sec-title">VISTA PREVIA (${mr.rows.length} ${mr.rows.length === 1 ? 'FILA' : 'FILAS'})</h3><span class="badge b-ok">Total: ${money(mr.total)}</span></div>
       <div class="tbl-wrap" style="margin-bottom:10px">${mr.htmlTable}</div>
@@ -3278,6 +3395,17 @@ async function copyTxt(){
         <button type="button" class="btn btn-purple btn-sm" onclick="sendMailTableToOutlook()">✉️ Enviar por Outlook</button>
         <button type="button" class="btn btn-sec btn-sm" onclick="sendMailTableImageToOutlook()">🖼️ Outlook (Tabla HD)</button>
       </div>
+    </div>
+    <div class="card">
+      <div class="sec-head" style="margin-bottom:6px">
+        <div>
+          <h3 class="sec-title">LISTADO SIMPLE (ENTREGA Y CLIENTE)</h3>
+          <div style="font-size:11.5px;color:var(--muted)">Texto simple listo para copiar y pegar</div>
+        </div>
+        <span class="badge b-neutral">${mr.rows.length} ${mr.rows.length === 1 ? 'fila' : 'filas'}</span>
+      </div>
+      <textarea class="inp mono" readonly rows="${Math.min(12, Math.max(3, mr.rows.length))}" onclick="this.select()" style="resize:vertical;line-height:1.45;font-size:12px;margin-bottom:8px">${esc(simpleListText)}</textarea>
+      <button type="button" class="btn btn-pri btn-sm" style="width:100%" onclick="copyCobSimpleList('MAIL')">📋 Copiar Listado Simple</button>
     </div>`;
   }
   function syncMailFromSelectedKeys(keepFocus = false) {
@@ -3343,18 +3471,50 @@ async function copyTxt(){
     if (!a) return toast('Selecciona una fecha');
     const d1 = new Date(a + 'T00:00:00');
     const d2 = new Date(b + 'T00:00:00');
+    if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return toast('Fecha inválida');
     const from = d1 <= d2 ? d1 : d2;
     const to = d1 <= d2 ? d2 : d1;
     const diff = Math.round((to.getTime() - from.getTime()) / 86400000) + 1;
     if (diff > 6) return toast('El rango máximo permitido es de 6 días');
     const set = new Set<string>(State.cobDays);
     for (let i = 0; i < diff; i++) {
-      const dt = new Date(from.getTime() + i * 86400000).toISOString().slice(0, 10);
+      const cur = new Date(from.getFullYear(), from.getMonth(), from.getDate() + i);
+      const dt = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
       if (!set.has(dt) && set.size >= 6) return toast('Máximo 6 días permitidos');
       set.add(dt);
     }
     State.cobDays = Array.from(set).sort();
     renderTabContent();
+  }
+  function buildSimpleDeliveryListText(rows: any[]): string {
+    const cMap = new Map<string, string>(State.clients.map((c: any) => [c.code.toUpperCase(), c.name]));
+    return (rows || [])
+      .map((r: any) => {
+        const doc = String(r.docNumber || '').trim();
+        const cli = String(cMap.get(String(r.clientCode || '').toUpperCase()) || r.clientName || r.clientCode || '').trim();
+        return doc && cli ? `${doc} - ${cli}` : doc || cli;
+      })
+      .filter(Boolean)
+      .join('\n');
+  }
+  function copyCobSimpleList(source: 'FILTER' | 'MAIL' = 'FILTER') {
+    let text = '';
+    if (source === 'MAIL' && State.mailRes) {
+      text =
+        State.mailRes.simpleListText ||
+        (State.mailRes.rows || [])
+          .map((r: string[]) => {
+            const doc = String(r[3] || '').trim();
+            const cli = String(r[1] || r[0] || '').trim();
+            return doc && cli ? `${doc} - ${cli}` : doc || cli;
+          })
+          .filter(Boolean)
+          .join('\n');
+    } else if (State.cobRes) {
+      text = State.cobRes.simpleListText || buildSimpleDeliveryListText(State.cobRes.allFiltered || []);
+    }
+    if (!text) return toast('No hay entregas para copiar');
+    copyText(text, 'Listado simple copiado al portapapeles');
   }
   function runCobFilter() {
     const cMap = new Map<string, string>(State.clients.map((c: any) => [c.code.toUpperCase(), c.name]));
@@ -3459,7 +3619,8 @@ async function copyTxt(){
       ]),
       totalRow: {label: `Total General (${filtered.length} documentos)`, value: money(totalAmount)},
     };
-    State.cobRes = {grouped, allFiltered: filtered, totalAmount, periodLabel, allWaText, allDoc};
+    const simpleListText = buildSimpleDeliveryListText(filtered);
+    State.cobRes = {grouped, allFiltered: filtered, totalAmount, periodLabel, allWaText, allDoc, simpleListText};
     renderTabContent();
   }
   function addCobExtraSheet() {
@@ -3606,7 +3767,15 @@ async function copyTxt(){
     const emailHtmlTable = `<table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px;border:1px solid #1D375A;"><thead><tr bgcolor="#091E3A">${hdrs.map((h, i) => `<th bgcolor="#091E3A" style="${thStyle}text-align:${i === 5 ? 'right' : 'left'};">${esc(h)}</th>`).join('')}</tr></thead><tbody>${emailBodyHtml}</tbody><tfoot><tr bgcolor="#E0F2FE"><td colspan="5" bgcolor="#E0F2FE" style="${tdStyle}background-color:#E0F2FE;font-weight:800;text-align:right;">${fLbl}</td><td bgcolor="#E0F2FE" style="${tdStyle}background-color:#E0F2FE;font-weight:800;text-align:right;">${money(sum)}</td><td bgcolor="#E0F2FE" style="${tdStyle}background-color:#E0F2FE;"></td></tr></tfoot></table>`;
 
     const plainText = [hdrs.join('\t'), ...rows.map((r: string[]) => r.join('\t')), `\t\t\t\t${fLbl}\t${money(sum)}`].join('\n');
-    State.mailRes = {rows, excelRows, footerLabel: fLbl, total: sum, htmlTable, emailHtmlTable, plainText, hdrs};
+    const simpleListText = rows
+      .map((r: string[]) => {
+        const doc = String(r[3] || '').trim();
+        const cli = String(r[1] || r[0] || '').trim();
+        return doc && cli ? `${doc} - ${cli}` : doc || cli;
+      })
+      .filter(Boolean)
+      .join('\n');
+    State.mailRes = {rows, excelRows, footerLabel: fLbl, total: sum, htmlTable, emailHtmlTable, plainText, simpleListText, hdrs};
     if (keepFocus) {
       const bar = document.getElementById('mailSummaryBarArea');
       const area = document.getElementById('mailDocPickArea');
@@ -3621,13 +3790,8 @@ async function copyTxt(){
     }
   }
   async function copyHtmlTable(plain: string, html: string) {
-    try {
-      if (navigator.clipboard && (window as any).ClipboardItem) {
-        const CItem = (window as any).ClipboardItem;
-        await navigator.clipboard.write([new CItem({'text/html': new Blob([html], {type: 'text/html'}), 'text/plain': new Blob([plain], {type: 'text/plain'})})]);
-        return toast('Tabla copiada con formato — pégala en tu correo');
-      }
-    } catch (_) {}
+    const copied = await copyRichHtmlToClipboard(html, plain);
+    if (copied === 'html') return toast('Tabla HTML copiada con formato — pégala en tu correo');
     copyText(plain, 'Tabla copiada al portapapeles');
   }
   function buildOutlookSubject(mr: any) {
@@ -3641,14 +3805,34 @@ async function copyTxt(){
     const cliTag = clients.length === 1 ? clients[0] : clients.length > 1 ? `${clients.length} clientes` : 'Documentos';
     return `Comprobante de pago · Validación y facturación (${cliTag} · ${mr.rows.length} ${mr.rows.length === 1 ? 'doc' : 'docs'} · ${money(mr.total)})`;
   }
-  async function launchOutlookHtmlMode(customMailRes?: any) {
+  function buildOutlookIntro(mr: any) {
+    const clients = Array.from(
+      new Set<string>(
+        (mr.rows || [])
+          .map((r: string[]) => `${r[0] || ''} ${r[1] || ''}`.trim())
+          .filter(Boolean),
+      ),
+    );
+    const clientSegment =
+      clients.length === 1
+        ? `del cliente ${clients[0]} `
+        : clients.length > 1
+          ? `de los clientes ${clients.join(', ')} `
+          : '';
+    const line = `Adjunto comprobante de pago ${clientSegment}para la validación y facturación de los siguientes documentos:`;
+    return {
+      introPlain: `Buen día\n\n${line}\n\n`,
+      introImagePlain: `Buen día\n\n${line}`,
+      introOnlyHtml: `<div style="font-family:Arial,sans-serif;font-size:13px;color:#10223B;line-height:1.5;"><p style="margin:0 0 12px 0;">Buen día</p><p style="margin:0 0 14px 0;">${esc(line)}</p></div>`,
+    };
+  }
+  async function launchOutlookHtmlMode(customMailRes?: any, webTarget: 'office' | 'live' | 'share' = 'office') {
     const mr = customMailRes || State.mailRes;
     if (!mr || !mr.rows?.length) return toast('Genera la tabla primero');
     closeModal();
 
-    const introPlain = 'Buen día\n\nAdjunto comprobante de pago para la validación y facturación de los siguientes documentos:\n\n';
+    const {introPlain, introOnlyHtml} = buildOutlookIntro(mr);
     const tableHtml = mr.emailHtmlTable || mr.htmlTable || '';
-    const introOnlyHtml = `<div style="font-family:Arial,sans-serif;font-size:13px;color:#10223B;line-height:1.5;"><p style="margin:0 0 12px 0;">Buen día</p><p style="margin:0 0 14px 0;">Adjunto comprobante de pago para la validación y facturación de los siguientes documentos:</p></div>`;
     const subject = buildOutlookSubject(mr);
 
     await openOutlookCompose({
@@ -3658,6 +3842,7 @@ async function copyTxt(){
       clipboardPlain: mr.plainText || introPlain,
       clipboardHtml: tableHtml || introOnlyHtml,
       preferHtmlIntent: false,
+      webTarget,
       feedbackToast: toast,
     });
   }
@@ -3667,6 +3852,17 @@ async function copyTxt(){
     (window as any)._tmpOutlookMr = mr;
 
     const subject = buildOutlookSubject(mr);
+    const isMobileUa = /android|iPad|iPhone|iPod/i.test(navigator.userAgent || '');
+    const extraBtns = isMobileUa
+      ? `<div class="grid-2">
+          <button type="button" class="btn btn-sec btn-sm" onclick="closeModal();sendMailTableImageToOutlook(window._tmpOutlookMr)">🖼️ Enviar Tabla HD</button>
+          <button type="button" class="btn btn-sec btn-sm" onclick="launchOutlookHtmlMode(window._tmpOutlookMr,'share')">📤 Compartir</button>
+        </div>`
+      : `<div class="grid-2">
+          <button type="button" class="btn btn-sec btn-sm" onclick="launchOutlookHtmlMode(window._tmpOutlookMr,'live')">🌐 Outlook.com / Hotmail</button>
+          <button type="button" class="btn btn-sec btn-sm" onclick="launchOutlookHtmlMode(window._tmpOutlookMr,'share')">💻 App de Correo (PC)</button>
+        </div>`;
+
     openModal(`<div class="sec-head">
         <div>
           <h3 class="sec-title">Enviar por Microsoft Outlook</h3>
@@ -3675,19 +3871,20 @@ async function copyTxt(){
         <button class="btn btn-sec btn-sm" onclick="closeModal()">✕</button>
       </div>
       <div style="display:flex;flex-direction:column;gap:8px">
-        <button type="button" class="btn btn-purple" onclick="launchOutlookHtmlMode(window._tmpOutlookMr)">
+        <button type="button" class="btn btn-purple" onclick="launchOutlookHtmlMode(window._tmpOutlookMr,'office')">
           📋 Copiar Tabla HTML y Abrir Outlook
         </button>
         <div style="font-size:11.5px;color:var(--muted);line-height:1.45;margin:0 4px">
-          Copia la tabla HTML al portapapeles y abre Outlook solo con el encabezado. Mantén presionado debajo de <b>"documentos:"</b> y toca <b>Pegar</b>.
+          Copia la tabla HTML con formato al portapapeles y abre Outlook con el encabezado. Pega debajo de <b>"documentos:"</b>; si Outlook móvil no admite pegar tablas HTML, usa <b>Enviar Tabla HD</b>.
         </div>
+        ${extraBtns}
       </div>`);
   }
   async function sendMailTableImageToOutlook(customMailRes?: any) {
     const mr = customMailRes || State.mailRes;
     if (!mr || !mr.rows?.length) return toast('Genera la tabla primero');
 
-    const introPlain = 'Buen día\n\nAdjunto comprobante de pago para la validación y facturación de los siguientes documentos:';
+    const {introImagePlain: introPlain} = buildOutlookIntro(mr);
     const subject = buildOutlookSubject(mr);
     const clients = Array.from(
       new Set<string>(
@@ -3753,30 +3950,259 @@ async function copyTxt(){
   /* ============================================================================
      3. ENVÍOS (Estrella, Estafeta, Paquete Express · Último Semestre)
   ============================================================================ */
+  function normalizeDeliveryKey(raw: any): string {
+    const s = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const m = s.match(/^E?(\d{4,10})$/);
+    return m ? m[1] : '';
+  }
+  function extractDeliveryTokens(...parts: any[]): {display: string; keys: string[]} {
+    const seen = new Set<string>();
+    const ordered: string[] = [];
+    const text = parts.map((p) => String(p || '')).join(' ');
+    const explicitMatches = text.matchAll(/\bE[-\s_]*(\d{4,10})\b/gi);
+    for (const m of explicitMatches) {
+      if (m[1] && !seen.has(m[1])) {
+        seen.add(m[1]);
+        ordered.push(m[1]);
+      }
+    }
+    if (!ordered.length) {
+      const bareMatches = text.matchAll(/\b(\d{6,9})\b/g);
+      for (const m of bareMatches) {
+        if (m[1] && !seen.has(m[1])) {
+          seen.add(m[1]);
+          ordered.push(m[1]);
+        }
+      }
+    }
+    return {
+      display: ordered.map((k) => `E-${k}`).join(' · '),
+      keys: ordered,
+    };
+  }
+  function cleanFuzzyName(s: any): string {
+    return norm(s)
+      .replace(/\b(s\s*a\s*de\s*c\s*v|sa\s*de\s*cv|s\s*de\s*r\s*l|sc|rl|de|del|la|las|los|el|y)\b/g, ' ')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  function diceSimilarity(a: string, b: string): number {
+    if (!a || !b) return 0;
+    if (a === b) return 1;
+    if (a.length < 2 || b.length < 2) return 0;
+    const bigrams = new Map<string, number>();
+    for (let i = 0; i < a.length - 1; i++) {
+      const bg = a.slice(i, i + 2);
+      bigrams.set(bg, (bigrams.get(bg) || 0) + 1);
+    }
+    let hits = 0;
+    for (let i = 0; i < b.length - 1; i++) {
+      const bg = b.slice(i, i + 2);
+      const cnt = bigrams.get(bg) || 0;
+      if (cnt > 0) {
+        bigrams.set(bg, cnt - 1);
+        hits++;
+      }
+    }
+    return (2 * hits) / (a.length + b.length - 2);
+  }
+  function editDistanceBounded(a: string, b: string, maxDist = 2): number {
+    if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
+    const dp: number[] = Array.from({length: b.length + 1}, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      let prev = dp[0];
+      dp[0] = i;
+      let rowMin = dp[0];
+      for (let j = 1; j <= b.length; j++) {
+        const tmp = dp[j];
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+        prev = tmp;
+        if (dp[j] < rowMin) rowMin = dp[j];
+      }
+      if (rowMin > maxDist) return maxDist + 1;
+    }
+    return dp[b.length];
+  }
+  function fuzzyNameMatchScore(query: string, targetText: string): number {
+    const qClean = cleanFuzzyName(query);
+    const tClean = cleanFuzzyName(targetText);
+    if (!qClean || !tClean) return 0;
+    if (tClean.includes(qClean)) return 1;
+    const qTokens = qClean.split(' ').filter((w) => w.length >= 2);
+    const tTokens = tClean.split(' ').filter((w) => w.length >= 2);
+    if (!qTokens.length || !tTokens.length) return 0;
+    let totalScore = 0;
+    for (const qt of qTokens) {
+      let best = 0;
+      for (const tt of tTokens) {
+        if (tt.includes(qt) || qt.includes(tt)) {
+          best = 1;
+          break;
+        }
+        const dice = diceSimilarity(qt, tt);
+        let edScore = 0;
+        if (qt.length >= 4 && tt.length >= 4) {
+          const maxD = qt.length >= 7 ? 2 : 1;
+          const d = editDistanceBounded(qt, tt, maxD);
+          if (d <= maxD) edScore = 1 - d / Math.max(qt.length, tt.length);
+        }
+        best = Math.max(best, dice, edScore);
+      }
+      if (best < 0.56) return 0;
+      totalScore += best;
+    }
+    const wholeDice = diceSimilarity(qClean, tClean);
+    return Math.max(totalScore / qTokens.length, wholeDice);
+  }
+  function buildCobDeliveryLookup(cMap: Map<string, string>) {
+    const map = new Map<string, {clientCode: string; clientName: string; docNumber: string; serie: string}>();
+    const put = (key: string, d: any, prefer = false) => {
+      if (!key) return;
+      if (!prefer && map.has(key)) return;
+      const code = normalizeClientCode(d.clientCode) || String(d.clientCode || '').trim().toUpperCase();
+      if (!code) return;
+      map.set(key, {
+        clientCode: code,
+        clientName: cMap.get(code) || String(d.clientName || '').trim(),
+        docNumber: String(d.docNumber || key).trim(),
+        serie: String(d.serie || '').trim(),
+      });
+    };
+    State.receivables.forEach((d: any) => {
+      const isDelivery = /entreg/i.test(String(d.docClass || '')) || String(d.serie || '').toUpperCase() === 'ENTREFAC';
+      const docKey = normalizeDeliveryKey(d.docNumber);
+      if (docKey) put(docKey, d, isDelivery);
+      const extra = extractDeliveryTokens(d.reference, d.proforma);
+      extra.keys.forEach((k) => put(k, d, false));
+    });
+    return map;
+  }
+  function resolveEnvShipment(
+    r: any,
+    cMap: Map<string, string>,
+    cobDelMap: Map<string, {clientCode: string; clientName: string; docNumber: string; serie: string}>,
+  ) {
+    const extraText = r.extraCols ? Object.values(r.extraCols).join(' ') : '';
+    const extraDestReason = r.extraCols
+      ? String(Object.entries(r.extraCols).find(([k]) => norm(k).includes('razon social'))?.[1] || '').trim()
+      : '';
+    const delInfo = extractDeliveryTokens(r.delivery, r.reference, r.tracking, extraText);
+    const rawCode = String(r.clientCode || '').trim().toUpperCase();
+    const normCode = normalizeClientCode(rawCode);
+    const rawName = String(r.rawClientName || r.clientName || '').trim();
+    const recipient = String(r.recipient || '').trim();
+    const destReason = String(r.destReason || extraDestReason || '').trim();
+
+    let resolvedCode = '';
+    let resolvedName = '';
+    let matchSource: 'CATALOGO' | 'ENTREGA' | 'NOMBRE_APROX' | 'SIN_CODIGO' = 'SIN_CODIGO';
+    let matchedDeliveryKey = '';
+
+    if (rawCode && cMap.has(rawCode)) {
+      resolvedCode = rawCode;
+      resolvedName = cMap.get(rawCode)!;
+      matchSource = 'CATALOGO';
+    } else if (normCode && cMap.has(normCode)) {
+      resolvedCode = normCode;
+      resolvedName = cMap.get(normCode)!;
+      matchSource = 'CATALOGO';
+    }
+
+    if (!resolvedCode && delInfo.keys.length) {
+      for (const dk of delInfo.keys) {
+        const hit = cobDelMap.get(dk);
+        if (hit) {
+          resolvedCode = hit.clientCode;
+          resolvedName = hit.clientName || cMap.get(hit.clientCode) || rawName || destReason || recipient || hit.clientCode;
+          matchSource = 'ENTREGA';
+          matchedDeliveryKey = `E-${dk}`;
+          break;
+        }
+      }
+    }
+
+    if (!resolvedCode && (destReason || recipient || rawName)) {
+      const probes = [destReason, recipient, rawName].filter(Boolean);
+      let bestCli: any = null;
+      let bestScore = 0;
+      for (const probe of probes) {
+        for (const c of State.clients) {
+          const sc = fuzzyNameMatchScore(probe, c.name);
+          if (sc > bestScore) {
+            bestScore = sc;
+            bestCli = c;
+          }
+        }
+      }
+      if (bestCli && bestScore >= 0.78) {
+        resolvedCode = bestCli.code;
+        resolvedName = bestCli.name;
+        matchSource = 'NOMBRE_APROX';
+      }
+    }
+
+    if (!resolvedCode) {
+      resolvedName = rawName || destReason || recipient || (delInfo.display ? `Entrega ${delInfo.display}` : 'CLIENTE POR IDENTIFICAR');
+    }
+
+    return {
+      ...r,
+      resolvedCode,
+      resolvedName,
+      rawCode,
+      rawName,
+      destReason,
+      matchSource,
+      deliveries: delInfo.keys,
+      deliveryDisplay: matchedDeliveryKey || delInfo.display,
+    };
+  }
+
   function renderEnvios() {
+    syncDefaultDates(false);
     const carriers = ['ALL', ...Array.from(new Set<string>(State.shipments.map((s: any) => s.carrier))).sort()];
+    const envSummary = State.envSummary || null;
+    const summaryBarHtml =
+      State.envApplied && envSummary
+        ? `<div class="cob-mail-summary-bar" style="margin-bottom:10px">
+            <div>
+              <b>${State.envGroups.length}</b> grupo(s) · <b>${envSummary.totalGuides}</b> guía(s)
+              ${envSummary.byDelivery > 0 ? ` · <span class="badge b-info">🔗 ${envSummary.byDelivery} por entrega</span>` : ''}
+              ${envSummary.unidentified > 0 ? ` · <span class="badge b-warn">⚠️ ${envSummary.unidentified} sin cód.</span>` : ''}
+            </div>
+          </div>`
+        : '';
+
     const resHtml = !State.envApplied
-      ? `<div class="empty-box">Presiona <b>Aplicar Filtro</b> para agrupar guías por cliente y fecha.</div>`
+      ? `<div class="empty-box">Presiona <b>Aplicar Filtro</b> o busca por número de cliente, nombre o entrega (ej. <b>E-5153219</b>).</div>`
       : !State.envGroups.length
-        ? `<div class="empty-box">No se encontraron guías con ese filtro (último semestre).</div>`
-        : State.envGroups
+        ? `<div class="empty-box"><div>No se encontraron guías con ese filtro (último semestre).</div>${State.envPeriod !== 'ALL' ? `<button type="button" class="btn btn-sec btn-sm" style="margin-top:8px" onclick="State.envPeriod='ALL';applyEnvFilter()">Buscar en Todas las Fechas (TODO)</button>` : ''}</div>`
+        : summaryBarHtml +
+          State.envGroups
             .map(
               (g: any, gi: number) => `<div class="card cyan">
         <div class="chip-scroll">
           ${g.carriers.map((c: string) => `<span class="badge b-info">${esc(c)}</span>`).join('')}
           <span class="badge b-neutral">${esc(g.date)}</span>
+          ${g.deliveriesDisplay ? `<span class="badge b-info">📦 ${esc(g.deliveriesDisplay)}</span>` : ''}
+          ${g.matchSource === 'ENTREGA' ? `<span class="badge b-ok">🔗 Identificado por Entrega</span>` : ''}
+          ${g.matchSource === 'NOMBRE_APROX' ? `<span class="badge b-warn">✨ Nombre aproximado</span>` : ''}
+          ${g.matchSource === 'SIN_CODIGO' ? `<span class="badge b-warn">⚠️ Sin cód. cliente</span>` : ''}
           ${g.items.length > 1 ? `<span class="badge b-warn">${g.items.length} guías agrupadas</span>` : ''}
           ${g.totalBoxes > 0 ? `<span class="badge b-ok">${g.totalBoxes} cajas</span>` : ''}
         </div>
-        <div style="font-weight:700;font-size:15px">${esc(g.clientCode)} · ${esc(g.clientName)}</div>
-        ${g.recipients.length ? `<div style="font-size:12px;color:var(--muted)">Destinatario: ${esc(g.recipients.join(' / '))}</div>` : ''}
+        <div style="font-weight:700;font-size:15px">${g.clientCode ? `${esc(g.clientCode)} · ` : ''}${esc(g.clientName)}</div>
         ${g.items
           .map(
             (it: any, idx: number) => `<div class="divider"></div>
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
             <div>
               <div class="mono" style="font-weight:800;font-size:13px;color:var(--primary)">${g.items.length > 1 ? `${idx + 1}. ` : ''}Guía: ${esc(it.guide)}</div>
-              <div style="font-size:12px;color:var(--muted)">${esc(it.carrier)} · ${esc(it.reference || 'Sin ref.')}${it.boxes ? ` · ${it.boxes} caja(s)` : ''}</div>
+              ${it.destReason ? `<div style="font-size:12px;color:var(--text);margin-top:2px">Razón social destino: <b>${esc(it.destReason)}</b></div>` : ''}
+              ${it.recipient ? `<div style="font-size:12px;color:var(--muted);margin-top:1px">Destinatario: <b>${esc(it.recipient)}</b></div>` : ''}
+              <div style="font-size:12px;color:var(--muted);margin-top:2px">${esc(it.carrier)} · ${esc(it.reference || 'Sin ref.')}${it.deliveryDisplay ? ` · Entrega: <b>${esc(it.deliveryDisplay)}</b>` : ''}${it.boxes ? ` · ${it.boxes} caja(s)` : ''}</div>
               ${extraBadgeHtml(it.extraCols)}
             </div>
             <span class="badge b-ok">${esc(it.status)}</span>
@@ -3785,29 +4211,36 @@ async function copyTxt(){
           .join('')}
         <div class="grid-2" style="margin-top:10px">
           <button class="btn btn-sec btn-sm" onclick="copyText(State.envGroups[${gi}].waText,'Guía copiada')">📋 Copiar</button>
-          <button class="btn btn-green btn-sm" data-code="${esc(g.clientCode)}" onclick="shareViaSystemMenu(State.envGroups[${gi}].waText,'Guía · '+this.dataset.code,State.envGroups[${gi}].doc)">📤 Compartir</button>
+          <button class="btn btn-green btn-sm" data-code="${esc(g.clientCode || g.deliveriesDisplay || 'ENVIO')}" onclick="shareViaSystemMenu(State.envGroups[${gi}].waText,'Guía · '+this.dataset.code,State.envGroups[${gi}].doc)">📤 Compartir</button>
         </div>
       </div>`,
             )
             .join('');
 
     return `
-      <div class="legend-banner"><div><b>Última carga (Envíos):</b> <span style="color:var(--muted)">${esc(State.meta.envMeta || '')}</span></div></div>
+      <div class="legend-banner mod-banner-envios"><div class="mod-banner-left">${modIconTile('envios')}<div><b>Última carga (Envíos):</b> <span style="color:var(--muted)">${esc(State.meta.envMeta || '')}</span></div></div><span class="badge b-info">Envíos</span></div>
       <div class="split-2">
         <div class="card cyan">
           <div class="seg-tabs">
             <button class="seg-tab ${State.envPeriod === 'ALL' ? 'active' : ''}" onclick="State.envPeriod='ALL';renderTabContent()">TODO</button>
-            <button class="seg-tab ${State.envPeriod === 'DAY' ? 'active' : ''}" onclick="State.envPeriod='DAY';renderTabContent()">POR DÍA</button>
-            <button class="seg-tab ${State.envPeriod === 'MONTH' ? 'active' : ''}" onclick="State.envPeriod='MONTH';renderTabContent()">POR MES</button>
+            <button class="seg-tab ${State.envPeriod === 'DAY' ? 'active' : ''}" onclick="State.envPeriod='DAY';State.envDate=todayISO();renderTabContent()">POR DÍA</button>
+            <button class="seg-tab ${State.envPeriod === 'MONTH' ? 'active' : ''}" onclick="State.envPeriod='MONTH';State.envMonth=State.envMonth||currentYM();renderTabContent()">POR MES</button>
           </div>
-          ${State.envPeriod === 'DAY' ? `<input class="inp" type="date" style="margin-bottom:8px" value="${esc(State.envDate)}" onchange="State.envDate=this.value"/>` : ''}
-          ${State.envPeriod === 'MONTH' ? `<input class="inp" type="month" style="margin-bottom:8px" value="${esc(State.envMonth)}" onchange="State.envMonth=this.value"/>` : ''}
+          ${State.envPeriod === 'DAY' ? `<input class="inp" type="date" style="margin-bottom:8px" value="${esc(State.envDate)}" onchange="State.envDate=this.value||todayISO()"/>` : ''}
+          ${State.envPeriod === 'MONTH' ? `<input class="inp" type="month" style="margin-bottom:8px" value="${esc(State.envMonth)}" onchange="State.envMonth=this.value||currentYM()"/>` : ''}
           <label class="field-lbl">Paquetería</label>
           <select class="sel" style="margin-bottom:8px" onchange="State.envCarrier=this.value">
             ${carriers.map((c) => `<option value="${esc(c)}" ${State.envCarrier === c ? 'selected' : ''}>${c === 'ALL' ? 'Todas' : esc(c)}</option>`).join('')}
           </select>
-          <label class="field-lbl">Buscar cliente, guía o entrega</label>
-          <input class="inp" placeholder="Ej. C000339, TLC01..." style="margin-bottom:10px" value="${esc(State.envSearch)}" oninput="State.envSearch=this.value" />
+          <label class="field-lbl">Estatus de identificación / entrega</label>
+          <select class="sel" style="margin-bottom:8px" onchange="State.envStatusFilter=this.value">
+            <option value="ALL" ${State.envStatusFilter === 'ALL' ? 'selected' : ''}>Todas las guías</option>
+            <option value="WITH_DELIVERY" ${State.envStatusFilter === 'WITH_DELIVERY' ? 'selected' : ''}>Solo con número de entrega (E-...)</option>
+            <option value="RESOLVED_DELIVERY" ${State.envStatusFilter === 'RESOLVED_DELIVERY' ? 'selected' : ''}>Identificadas por entrega (cruce Cobranza)</option>
+            <option value="UNIDENTIFIED" ${State.envStatusFilter === 'UNIDENTIFIED' ? 'selected' : ''}>Sin código de cliente (por identificar)</option>
+          </select>
+          <label class="field-lbl">Buscar por cliente, nombre o entrega</label>
+          <input class="inp" placeholder="Ej. C000339, E-5153219 o nombre..." style="margin-bottom:10px" value="${esc(State.envSearch)}" oninput="State.envSearch=this.value" onkeydown="if(event.key==='Enter')applyEnvFilter()" />
           <button class="btn btn-pri" style="width:100%" onclick="applyEnvFilter()">Aplicar Filtro</button>
         </div>
         <div>${resHtml}</div>
@@ -3815,69 +4248,173 @@ async function copyTxt(){
   }
   function applyEnvFilter() {
     const cMap = new Map<string, string>(State.clients.map((c: any) => [c.code.toUpperCase(), c.name]));
-    const q = norm(State.envSearch);
-    const maxDate = State.shipments.reduce((m: string, s: any) => (s.shipDate > m ? s.shipDate : m), '');
-    const cutoffDt = maxDate ? new Date(new Date(maxDate + 'T00:00:00').setMonth(new Date(maxDate + 'T00:00:00').getMonth() - 6)).toISOString().slice(0, 10) : '0000-00-00';
-    const filtered = State.shipments.filter((r: any) => {
-      if (!cMap.has(r.clientCode)) return false;
-      if (r.shipDate && r.shipDate < cutoffDt) return false;
-      if (State.envCarrier !== 'ALL' && r.carrier !== State.envCarrier) return false;
-      if (State.envPeriod === 'DAY' && State.envDate && r.shipDate !== State.envDate) return false;
-      if (State.envPeriod === 'MONTH' && State.envMonth && !r.shipDate.startsWith(State.envMonth)) return false;
-      if (q && !norm(`${r.carrier} ${r.guide} ${r.tracking} ${r.clientCode} ${cMap.get(r.clientCode)} ${r.reference} ${r.recipient}`).includes(q)) return false;
-      return true;
+    const cobDelMap = buildCobDeliveryLookup(cMap);
+    const qRaw = String(State.envSearch || '').trim();
+    const q = norm(qRaw);
+    const qDeliveryKey = normalizeDeliveryKey(qRaw);
+    const qCodeNorm = normalizeClientCode(qRaw);
+    const qWords = q.split(/\s+/).filter(Boolean);
+    const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+    const maxDate = State.shipments.reduce((m: string, s: any) => {
+      const sd = excelDateToISO(s.shipDate);
+      return ISO_DATE_RE.test(sd) && sd > m ? sd : m;
+    }, '');
+    let cutoffDt = '0000-00-00';
+    if (ISO_DATE_RE.test(maxDate)) {
+      const baseDt = new Date(maxDate + 'T00:00:00');
+      if (!isNaN(baseDt.getTime())) {
+        baseDt.setMonth(baseDt.getMonth() - 6);
+        if (!isNaN(baseDt.getTime())) cutoffDt = baseDt.toISOString().slice(0, 10);
+      }
+    }
+
+    const resolvedAll = State.shipments.map((s: any) => resolveEnvShipment(s, cMap, cobDelMap));
+    const scoredMatches: {item: any; score: number}[] = [];
+
+    for (const r of resolvedAll) {
+      const shipIso = excelDateToISO(r.shipDate);
+      if (ISO_DATE_RE.test(shipIso) && shipIso < cutoffDt) continue;
+      if (State.envCarrier !== 'ALL' && r.carrier !== State.envCarrier) continue;
+      if (State.envPeriod === 'DAY' && State.envDate && shipIso !== State.envDate) continue;
+      if (State.envPeriod === 'MONTH' && State.envMonth && !shipIso.startsWith(State.envMonth)) continue;
+      if (State.envStatusFilter === 'WITH_DELIVERY' && !r.deliveries.length) continue;
+      if (State.envStatusFilter === 'RESOLVED_DELIVERY' && r.matchSource !== 'ENTREGA') continue;
+      if (State.envStatusFilter === 'UNIDENTIFIED' && r.matchSource !== 'SIN_CODIGO') continue;
+
+      if (!q) {
+        scoredMatches.push({item: r, score: 1});
+        continue;
+      }
+
+      let score = 0;
+      if (qDeliveryKey && r.deliveries.includes(qDeliveryKey)) {
+        score = Math.max(score, 100);
+      }
+      if (qCodeNorm && (r.resolvedCode === qCodeNorm || r.rawCode === qCodeNorm)) {
+        score = Math.max(score, 98);
+      }
+      const haystack = norm(
+        `${r.carrier} ${r.guide} ${r.tracking} ${r.resolvedCode} ${r.rawCode} ${r.resolvedName} ${r.rawName} ${r.destReason} ${r.recipient} ${r.reference} ${r.deliveryDisplay} ${r.deliveries.join(' ')}`,
+      );
+      if (haystack.includes(q)) {
+        score = Math.max(score, 90);
+      } else if (qWords.length > 1 && qWords.every((w) => haystack.includes(w))) {
+        score = Math.max(score, 85);
+      }
+
+      if (score === 0 && cleanFuzzyName(qRaw).length >= 3) {
+        const fuzzyScore = Math.max(
+          fuzzyNameMatchScore(qRaw, r.resolvedName),
+          fuzzyNameMatchScore(qRaw, r.destReason),
+          fuzzyNameMatchScore(qRaw, r.recipient),
+          fuzzyNameMatchScore(qRaw, r.rawName),
+        );
+        if (fuzzyScore >= 0.62) {
+          score = Math.round(fuzzyScore * 75);
+        }
+      }
+
+      if (score > 0) scoredMatches.push({item: r, score});
+    }
+
+    const filtered = scoredMatches.map((x) => x.item);
+    const map = new Map<string, {items: any[]; maxScore: number}>();
+    scoredMatches.forEach(({item: r, score}) => {
+      const groupId =
+        r.resolvedCode ||
+        (r.deliveries.length ? `DEL_${r.deliveries[0]}` : '') ||
+        (r.destReason ? `RS_${norm(r.destReason)}` : '') ||
+        (r.recipient ? `REC_${norm(r.recipient)}` : '') ||
+        `GUIDE_${r.guide}`;
+      const k = `${groupId}__${r.shipDate || 'SIN'}`;
+      if (!map.has(k)) map.set(k, {items: [], maxScore: score});
+      const bucket = map.get(k)!;
+      bucket.items.push(r);
+      if (score > bucket.maxScore) bucket.maxScore = score;
     });
-    const map = new Map<string, any[]>();
-    filtered.forEach((r: any) => {
-      const k = `${r.clientCode}__${r.shipDate || 'SIN'}`;
-      if (!map.has(k)) map.set(k, []);
-      map.get(k)!.push(r);
+
+    let byDelivery = 0;
+    let unidentified = 0;
+    filtered.forEach((x) => {
+      if (x.matchSource === 'ENTREGA') byDelivery++;
+      if (x.matchSource === 'SIN_CODIGO') unidentified++;
     });
+    State.envSummary = {totalGuides: filtered.length, byDelivery, unidentified};
+
     State.envGroups = Array.from(map.values())
-      .map((list) => {
+      .map(({items: list, maxScore}) => {
         const f = list[0];
         const totalBoxes = list.reduce((s, x) => s + (parseInt(String(x.boxes).replace(/\D/g, ''), 10) || 0), 0);
         const carriers = Array.from(new Set(list.map((x) => x.carrier)));
         const recipients = Array.from(new Set(list.map((x) => x.recipient).filter(Boolean)));
-        const cName = cMap.get(f.clientCode) || f.clientName;
+        const destReasons = Array.from(new Set(list.map((x) => x.destReason).filter(Boolean)));
+        const deliveriesAll = Array.from(new Set(list.flatMap((x) => x.deliveries || []))).map((k) => `E-${k}`);
+        const deliveriesDisplay = deliveriesAll.join(' · ');
+        const cCode = f.resolvedCode || '';
+        const cName = f.resolvedName || 'CLIENTE POR IDENTIFICAR';
+        const matchSource = f.matchSource;
+        const clientLabel = cCode ? `${cCode} - ${cName}` : cName;
         const waText = [
           `*${list.length > 1 ? 'Guías de envío Refacciones MD' : 'Guía de envío Refacciones MD'}*`,
-          `Cliente: *${f.clientCode} - ${cName}*`,
+          `Cliente: *${clientLabel}*${matchSource === 'ENTREGA' ? ' _(identificado por entrega)_' : ''}`,
+          ...(deliveriesDisplay ? [`Entrega: *${deliveriesDisplay}*`] : []),
+          ...(destReasons.length ? [`Razón social destino: *${destReasons.join(' / ')}*`] : []),
           ...(recipients.length ? [`Destinatario: *${recipients.join(' / ')}*`] : []),
           `Fecha: *${f.shipDate}*${totalBoxes ? ` · Total: *${totalBoxes} caja(s)*` : ''}`,
           '',
-          ...list.map((it, i) => `${list.length > 1 ? `${i + 1}. ` : '• '}*${it.carrier}* | Guía: *${it.guide}*${it.reference ? ` | ${it.reference}` : ''}`),
+          ...list.map((it, i) => {
+            const destTxt = [it.destReason, it.recipient].filter((v, vi, a) => v && a.indexOf(v) === vi).join(' / ');
+            return `${list.length > 1 ? `${i + 1}. ` : '• '}*${it.carrier}* | Guía: *${it.guide}*${it.deliveryDisplay ? ` | ${it.deliveryDisplay}` : ''}${destTxt ? ` | Destino: ${destTxt}` : ''}${it.reference ? ` | ${it.reference}` : ''}`;
+          }),
         ].join('\n');
         const doc: ShareDocPayload = {
           title: list.length > 1 ? 'Guías de Envío de Refacciones' : 'Guía de Envío de Refacciones',
-          subtitle: `${f.clientCode} · ${cName}`,
+          subtitle: cCode ? `${cCode} · ${cName}` : cName,
           badge: carriers.join(' / '),
-          filenameBase: buildDocFilename('GUI', f.clientCode || 'GENERAL', f.shipDate || todayISO()),
+          filenameBase: buildDocFilename('GUI', cCode || deliveriesAll[0] || 'GENERAL', f.shipDate || todayISO()),
           text: waText,
           meta: [
-            {label: 'Cliente', value: `${f.clientCode} - ${cName}`},
+            {label: 'Cliente', value: clientLabel},
+            ...(deliveriesDisplay ? [{label: 'Entrega', value: deliveriesDisplay}] : []),
+            ...(destReasons.length ? [{label: 'Razón social destino', value: destReasons.join(' / ')}] : []),
             {label: 'Fecha de Envío', value: formatDMY(f.shipDate) || 'Sin fecha'},
             ...(recipients.length ? [{label: 'Destinatario', value: recipients.join(' / ')}] : []),
             {label: 'Resumen', value: `${list.length} guía(s)${totalBoxes ? ` · ${totalBoxes} caja(s)` : ''}`},
           ],
           columns: [
-            {header: 'Paquetería', align: 'left', widthWeight: 20},
-            {header: 'Guía', align: 'left', widthWeight: 24, mono: true},
-            {header: 'Referencia / Rastreo', align: 'left', widthWeight: 32, mono: true},
-            {header: 'Cajas', align: 'center', widthWeight: 10},
-            {header: 'Estatus', align: 'center', widthWeight: 14},
+            {header: 'Paquetería', align: 'left', widthWeight: 16},
+            {header: 'Guía', align: 'left', widthWeight: 19, mono: true},
+            {header: 'Razón social / Destinatario', align: 'left', widthWeight: 26},
+            {header: 'Entrega / Referencia', align: 'left', widthWeight: 21, mono: true},
+            {header: 'Cajas', align: 'center', widthWeight: 8},
+            {header: 'Estatus', align: 'center', widthWeight: 10},
           ],
           rows: list.map((it) => [
             it.carrier,
             it.guide,
-            it.reference || it.tracking || '—',
+            [it.destReason, it.recipient].filter((v, vi, a) => v && a.indexOf(v) === vi).join(' · ') || '—',
+            [it.deliveryDisplay, it.reference || it.tracking].filter(Boolean).join(' · ') || '—',
             it.boxes || '1',
             it.status || 'EN RUTA',
           ]),
         };
-        return {clientCode: f.clientCode, clientName: cName, date: f.shipDate || 'Sin fecha', items: list, carriers, recipients, totalBoxes, waText, doc};
+        return {
+          clientCode: cCode,
+          clientName: cName,
+          matchSource,
+          deliveriesDisplay,
+          destReasons,
+          date: f.shipDate || 'Sin fecha',
+          items: list,
+          carriers,
+          recipients,
+          totalBoxes,
+          waText,
+          doc,
+          maxScore,
+        };
       })
-      .sort((a, b) => b.date.localeCompare(a.date) || a.clientCode.localeCompare(b.clientCode))
+      .sort((a, b) => (q ? b.maxScore - a.maxScore : 0) || b.date.localeCompare(a.date) || a.clientCode.localeCompare(b.clientCode))
       .slice(0, 60);
     State.envApplied = true;
     renderTabContent();
@@ -4023,9 +4560,13 @@ async function copyTxt(){
 
     return `
       <div class="kpi-row">
-        <div class="kpi-box"><div class="kpi-val">${money(totFac)}</div><div class="kpi-lbl">Facturado (${groups.length})</div></div>
-        <div class="kpi-box" style="border-top-color:var(--cyan)"><div class="kpi-val">${money(totObj)}</div><div class="kpi-lbl">Objetivo</div></div>
-        <div class="kpi-box" style="border-top-color:var(--green)"><div class="kpi-val" style="color:var(--green-text)">${pct}%</div><div class="kpi-lbl">Avance</div></div>
+        <div class="kpi-box kpi-blue"><div class="kpi-val">${money(totFac)}</div><div class="kpi-lbl">FACTURADO (${groups.length})</div></div>
+        <div class="kpi-box kpi-cyan"><div class="kpi-val">${money(totObj)}</div><div class="kpi-lbl">OBJETIVO</div></div>
+        <div class="kpi-box kpi-green">
+          <div class="kpi-val">${pct}%</div>
+          <div class="kpi-lbl">AVANCE</div>
+          <div class="progress-track" style="height:5px;margin-top:5px;border-color:#BBF7D0"><div class="progress-fill" style="width:${Math.min(100, pct)}%;background:#16A34A"></div></div>
+        </div>
       </div>
       ${
         groups
@@ -4230,7 +4771,7 @@ async function copyTxt(){
   function renderVentas() {
     const repDate = getVentasReportDate();
     const top = `
-      <div class="legend-banner"><div><b>Reporte de Avance de Ventas:</b> <span style="color:var(--muted)">${esc(State.meta.venMeta || '')}</span></div><span class="badge b-info">Fecha: ${esc(repDate)}</span></div>
+      <div class="legend-banner mod-banner-ventas"><div class="mod-banner-left">${modIconTile('ventas')}<div><b>Reporte de Avance de Ventas:</b> <span style="color:var(--muted)">${esc(State.meta.venMeta || '')}</span></div></div><span class="badge b-info">Fecha: ${esc(repDate)}</span></div>
       <div class="seg-tabs">
         <button class="seg-tab ${State.venSub === 'MAIN' ? 'active' : ''}" onclick="State.venSub='MAIN';renderTabContent()">Avance y Reportes</button>
         <button class="seg-tab ${State.venSub === 'DESGLOSE' ? 'active' : ''}" onclick="State.venSub='DESGLOSE';renderTabContent()">Desglose BGP / BGO</button>
@@ -4881,7 +5422,8 @@ async function copyTxt(){
     } satisfies ShareDocPayload;
 
     return `
-      <div class="card">
+      <div class="legend-banner mod-banner-clientes"><div class="mod-banner-left">${modIconTile('clientes')}<div><b>Cartera de Clientes:</b> <span style="color:var(--muted)">${esc(State.meta.cliUpdated || 'Precargada')}</span></div></div><span class="badge b-ok">${State.clients.length} clientes</span></div>
+      <div class="card green">
         <div class="sec-head"><h3 class="sec-title">Análisis de Cartera de Clientes</h3><span class="badge b-ok">${State.clients.length} clientes</span></div>
         <div class="chip-scroll">
           ${[
@@ -4936,7 +5478,9 @@ async function copyTxt(){
   ============================================================================ */
   function renderCargas() {
     const bulk = [...State.clients].sort((a, b) => a.code.localeCompare(b.code)).map((c) => `${c.code} ${c.name}`).join('\n');
-    return `<div class="split-50">
+    return `
+      <div class="legend-banner mod-banner-cargas"><div class="mod-banner-left">${modIconTile('cargas')}<div><b>Centro de Cargas y Cartera:</b> <span style="color:var(--muted)">${State.meta.driveLastSync ? `Última sinc.: ${esc(State.meta.driveLastSync)}` : 'Procesamiento local y Drive'}</span></div></div><span class="badge b-warn">Cargas</span></div>
+      <div class="split-50">
       <div class="card green">
         <div class="sec-head"><h3 class="sec-title">Cartera Asignada (Filtro Único)</h3><span class="badge b-ok">${State.clients.length} clientes</span></div>
         <div style="font-size:12px;color:var(--muted);margin-bottom:10px">Última actualización: ${esc(State.meta.cliUpdated || 'Precargada')} · Último agregado: ${esc(State.meta.cliLastAdded || '—')}</div>
@@ -4949,12 +5493,12 @@ async function copyTxt(){
         <textarea id="bulkCliArea" class="txa mono" style="min-height:130px;margin-bottom:8px">${esc(bulk)}</textarea>
         <div class="grid-2">
           <button class="btn btn-pri btn-sm" onclick="saveBulkClients()">💾 Guardar y Ordenar</button>
-          <button class="btn btn-sec btn-sm" onclick="restoreDefaultClients()">↺ Restaurar 3</button>
+          <button class="btn btn-danger btn-sm" onclick="openClearClientsPinModal()">🧹 Limpiar</button>
         </div>
       </div>
 
       <div>
-        <div class="card">
+        <div class="card amber">
           <div class="sec-head">
             <h3 class="sec-title">Centro de Carga de Reportes</h3>
             <button class="btn btn-danger btn-sm" onclick="openPurgePinModal()">🔒 Depurar</button>
@@ -5012,6 +5556,7 @@ async function copyTxt(){
     saveKey(LS_KEYS.CLIENTS, State.clients);
     saveKey(LS_KEYS.META, State.meta);
     updateTopBar();
+    syncAndroidWidget();
     renderTabContent();
     toast(`Cliente agregado: ${code}`);
   }
@@ -5040,17 +5585,56 @@ async function copyTxt(){
     saveKey(LS_KEYS.CLIENTS, State.clients);
     saveKey(LS_KEYS.META, State.meta);
     updateTopBar();
+    syncAndroidWidget();
     renderTabContent();
     toast(`Cartera guardada: ${State.clients.length} clientes`);
   }
-  function restoreDefaultClients() {
-    State.clients = [...DEFAULT_CLIENTS];
-    State.meta.cliUpdated = 'Precargada (3 clientes de ejemplo)';
+  function openClearClientsPinModal() {
+    openModal(`
+      <div class="sec-head"><h3 class="sec-title">🔒 Autorizar limpieza de clientes con PIN</h3><button class="btn btn-sec btn-sm" onclick="closeModal()">✕</button></div>
+      <p style="font-size:12.5px;color:var(--muted);margin:0 0 10px 0">
+        Esta acción dejará en limpio todos los datos de tu cartera de clientes (0 clientes). Ingresa tu PIN de usuario para confirmar.
+      </p>
+      <label class="field-lbl">PIN de usuario o Administrador</label>
+      <input id="clearCliPinInput" class="inp" type="password" inputmode="numeric" maxlength="8" placeholder="••••" style="margin-bottom:8px" onkeydown="if(event.key==='Enter') verifyPinAndClearClients()" />
+      <div id="clearCliPinErr" style="font-size:12px;color:var(--red-text);font-weight:700;margin-bottom:10px"></div>
+      <div class="grid-2">
+        <button class="btn btn-sec" onclick="closeModal()">Cancelar</button>
+        <button class="btn btn-danger" onclick="verifyPinAndClearClients()">🧹 Confirmar Limpieza</button>
+      </div>`);
+    setTimeout(() => document.getElementById('clearCliPinInput')?.focus(), 80);
+  }
+  async function verifyPinAndClearClients() {
+    const pin = ((document.getElementById('clearCliPinInput') as HTMLInputElement)?.value || '').trim();
+    const errEl = document.getElementById('clearCliPinErr');
+    if (!pin) {
+      if (errEl) errEl.textContent = 'Ingresa tu PIN para autorizar la limpieza';
+      return;
+    }
+    const ok = pin === ADMIN_MASTER_PIN || (State.auth.pinHash && (await verifyPinSecure(pin, State.auth.pinHash)));
+    if (!ok) {
+      if (errEl) errEl.textContent = 'PIN incorrecto. No se limpió la cartera.';
+      return;
+    }
+    State.clients = [];
+    State.exSingleCli = '';
+    State.exBatchCli = '';
+    State.mailFilterCli = '';
+    State.cobRes = null;
+    State.cobSelectedKeys.clear();
+    State.mailSelectedKeys.clear();
+    State.mailRes = null;
+    State.envApplied = false;
+    State.envGroups = [];
+    State.meta.cliUpdated = `Cartera limpia (${nowStamp()})`;
+    State.meta.cliLastAdded = '—';
     saveKey(LS_KEYS.CLIENTS, State.clients);
     saveKey(LS_KEYS.META, State.meta);
+    closeModal();
     updateTopBar();
+    syncAndroidWidget();
     renderTabContent();
-    toast('Cartera restaurada a los 3 clientes de ejemplo');
+    toast('Cartera de clientes limpiada por completo');
   }
   function saveExtraCols() {
     State.meta.extraCob = (document.getElementById('extCob') as HTMLInputElement).value.trim() || 'Sucursal';
@@ -5120,6 +5704,7 @@ async function copyTxt(){
     } catch {}
     saveKey(LS_KEYS.META, State.meta);
     closeModal();
+    syncAndroidWidget();
     renderTabContent();
     toast('Toda la información cargada fue depurada');
   }
@@ -5194,22 +5779,53 @@ async function copyTxt(){
       } else if (target === 'env') {
         const rows: any[] = [];
         const extraCols = parseExtraList(State.meta.extraEnv);
+        const pickField = (obj: any, candidates: string[]) => {
+          for (const k of candidates) {
+            if (obj[k] !== undefined && String(obj[k]).trim() !== '') return String(obj[k]).trim();
+          }
+          const wantNorm = candidates.map((c) => norm(c));
+          for (const key of Object.keys(obj || {})) {
+            if (wantNorm.includes(norm(key)) && String(obj[key]).trim() !== '') return String(obj[key]).trim();
+          }
+          return '';
+        };
+        const pushEnvRow = (rawRow: any) => {
+          rows.push({
+            ...rawRow,
+            clientCode: rawRow.clientCode || '',
+            clientName: rawRow.rawClientName || '',
+            delivery: rawRow.delivery || '',
+            destReason: rawRow.destReason || '',
+          });
+        };
+
         if (wb.Sheets['ESTRELLA']) {
           xlsxLib.utils.sheet_to_json(wb.Sheets['ESTRELLA'], {range: 1, defval: ''}).forEach((r: any) => {
-            const cli = String(r['CODIGO DE CLIENTE '] || r['CODIGO DE CLIENTE'] || '').trim().toUpperCase();
-            const guide = String(r['Guía'] || r['Guia'] || '').trim();
-            if (cMap.has(cli) && guide) {
-              rows.push({
+            const rawCli = pickField(r, ['CODIGO DE CLIENTE ', 'CODIGO DE CLIENTE', 'Código de cliente', 'Codigo de cliente', 'ID CLIENTE']);
+            const cliUpper = rawCli.toUpperCase();
+            const normCli = normalizeClientCode(cliUpper);
+            const cli = cMap.has(cliUpper) ? cliUpper : cMap.has(normCli) ? normCli : cliUpper;
+            const guide = pickField(r, ['Guía', 'Guia', 'GUIA']);
+            const ref = `${r['Referencia 1'] || ''} ${r['Referencia 2'] || ''} ${r['Referencia'] || ''}`.trim();
+            const deliv = pickField(r, ['Entrega', 'ENTREGA', 'No. Entrega', 'Número de entrega']);
+            const recipient = pickField(r, ['Destinatario', 'DESTINATARIO']);
+            const destReason = pickField(r, ['Razón social destino', 'Razon social destino', 'RAZON SOCIAL DESTINO', 'Razón Social Destino']);
+            const rawClientName = pickField(r, ['Nombre del cliente', 'NOMBRE DEL CLIENTE', 'Nombre', 'NOMBRE', 'Cliente']);
+            const delTokens = extractDeliveryTokens(deliv, ref, guide);
+            if (guide || delTokens.keys.length) {
+              pushEnvRow({
                 carrier: 'ESTRELLA',
-                guide,
-                tracking: guide,
+                guide: guide || delTokens.display || 'SIN-GUIA',
+                tracking: guide || delTokens.display,
                 shipDate: excelDateToISO(r['F. Documentación'] || r['F. Documentacion']),
                 clientCode: cli,
-                clientName: cMap.get(cli),
-                reference: `${r['Referencia 1'] || ''} ${r['Referencia 2'] || ''}`.trim(),
+                rawClientName: cMap.get(cli) || rawClientName,
+                reference: ref,
+                delivery: deliv || delTokens.display,
                 status: String(r['Estatus'] || 'PENDIENTE'),
                 boxes: String(r['Número de cajas'] || r['Cajas'] || '1'),
-                recipient: String(r['Destinatario'] || '').trim(),
+                recipient,
+                destReason,
                 extraCols: extractExtraCols(r, extraCols),
               });
             }
@@ -5217,25 +5833,36 @@ async function copyTxt(){
         }
         if (wb.Sheets['ETAFETA']) {
           const m = xlsxLib.utils.sheet_to_json(wb.Sheets['ETAFETA'], {header: 1, defval: ''});
+          const hdrRow = Array.isArray(m[0]) ? m[0].map((h: any) => norm(h)) : [];
+          const destReasonCol = hdrRow.findIndex((h: string) => h.includes('razon social') && h.includes('dest'));
           for (let i = 1; i < m.length; i++) {
             const r = m[i];
             const col33 = String(r[33] || '').trim().toUpperCase();
             const col9 = String(r[9] || '').trim().toUpperCase();
             const is26 = /^C\d+/.test(col33);
-            const cli = is26 ? col33 : col9;
+            const rawCli = is26 ? col33 : /^C\d+/.test(col9) ? col9 : '';
+            const normCli = normalizeClientCode(rawCli);
+            const cli = cMap.has(rawCli) ? rawCli : cMap.has(normCli) ? normCli : rawCli;
             const guide = String(r[2] || '').trim();
-            if (cMap.has(cli) && guide) {
-              rows.push({
+            const rowJoined = Array.isArray(r) ? r.slice(0, 36).map((v: any) => String(v || '').trim()).filter(Boolean).join(' ') : '';
+            const baseRef = is26 ? String(r[4] || '').trim() : String(r[5] || '').trim();
+            const delTokens = extractDeliveryTokens(baseRef, rowJoined);
+            const recipient = String(is26 ? r[9] : r[4] || '').trim();
+            const destReason = destReasonCol >= 0 ? String(r[destReasonCol] || '').trim() : '';
+            if (guide || delTokens.keys.length) {
+              pushEnvRow({
                 carrier: 'ESTAFETA',
-                guide,
+                guide: guide || delTokens.display || 'SIN-GUIA',
                 tracking: is26 ? String(r[3] || guide) : guide,
                 shipDate: excelDateToISO(is26 ? r[31] : r[3]),
                 clientCode: cli,
-                clientName: cMap.get(cli),
-                reference: is26 ? String(r[4] || '') : '',
+                rawClientName: cMap.get(cli) || '',
+                reference: baseRef || delTokens.display,
+                delivery: delTokens.display,
                 status: 'DOCUMENTADO',
                 boxes: '1',
-                recipient: String(is26 ? r[9] : r[4] || '').trim(),
+                recipient,
+                destReason,
                 extraCols: {},
               });
             }
@@ -5243,32 +5870,52 @@ async function copyTxt(){
         }
         if (wb.Sheets['PAQUETE EXPRESS']) {
           xlsxLib.utils.sheet_to_json(wb.Sheets['PAQUETE EXPRESS'], {defval: ''}).forEach((r: any) => {
-            const cli = String(r['ID CLIENTE'] || '').trim().toUpperCase();
-            const guide = String(r['Guía'] || r['Guia'] || '').trim();
-            if (cMap.has(cli) && guide) {
-              rows.push({
+            const rawCli = pickField(r, ['ID CLIENTE', 'CODIGO DE CLIENTE', 'Código de cliente', 'Codigo de cliente']);
+            const cliUpper = rawCli.toUpperCase();
+            const normCli = normalizeClientCode(cliUpper);
+            const cli = cMap.has(cliUpper) ? cliUpper : cMap.has(normCli) ? normCli : cliUpper;
+            const guide = pickField(r, ['Guía', 'Guia', 'GUIA']);
+            const tracking = String(r['Rastreo'] || guide || '').trim();
+            const ref = pickField(r, ['Referencia', 'REFERENCIA']);
+            const deliv = pickField(r, ['Entrega', 'ENTREGA', 'No. Entrega', 'Número de entrega']);
+            const recipient = pickField(r, ['Cliente destino', 'Destinatario', 'DESTINATARIO']);
+            const destReason = pickField(r, ['Razón social destino', 'Razon social destino', 'RAZON SOCIAL DESTINO', 'Razón Social Destino']);
+            const rawClientName = pickField(r, ['Nombre cliente', 'NOMBRE CLIENTE', 'Nombre', 'Cliente']);
+            const delTokens = extractDeliveryTokens(deliv, ref, tracking);
+            if (guide || delTokens.keys.length) {
+              pushEnvRow({
                 carrier: 'PAQUETE EXPRESS',
-                guide,
-                tracking: String(r['Rastreo'] || guide),
+                guide: guide || delTokens.display || 'SIN-GUIA',
+                tracking: tracking || guide,
                 shipDate: excelDateToISO(r['Fecha emisión'] || r['Fecha emision']),
                 clientCode: cli,
-                clientName: cMap.get(cli),
-                reference: String(r['Referencia'] || '').trim(),
+                rawClientName: cMap.get(cli) || rawClientName,
+                reference: ref,
+                delivery: deliv || delTokens.display,
                 status: String(r['Entregada'] || 'EN RUTA'),
                 boxes: String(r['Número de cajas'] || ''),
-                recipient: String(r['Cliente destino'] || '').trim(),
+                recipient,
+                destReason,
                 extraCols: extractExtraCols(r, extraCols),
               });
             }
           });
         }
+        const unresolvedCount = rows.filter((x) => !x.clientCode).length;
         State.shipments = rows;
         State.envApplied = false;
+        State.envSummary = null;
         State.meta.envMeta = `${file.name} · ${rows.length} guías · Act. ${stamp}`;
         State.meta.envHub = `Cargado · ${file.name} (${rows.length} guías)`;
         saveKey(LS_KEYS.SHIPMENTS, rows);
         saveKey(LS_KEYS.META, State.meta);
-        if (!opts?.quiet) toast(`Cargadas ${rows.length} guías de envío`);
+        if (!opts?.quiet) {
+          toast(
+            unresolvedCount > 0
+              ? `Cargadas ${rows.length} guías (${unresolvedCount} sin cód. de cliente, listas para cruce por entrega)`
+              : `Cargadas ${rows.length} guías de envío`,
+          );
+        }
       } else if (target === 'ven') {
         const depName = wb.SheetNames.find((n: string) => norm(n).includes('dep')) || wb.SheetNames[0];
         const matrix = xlsxLib.utils.sheet_to_json(wb.Sheets[depName], {header: 1, defval: ''});
@@ -5314,6 +5961,7 @@ async function copyTxt(){
         saveKey(LS_KEYS.META, State.meta);
         if (!opts?.quiet) toast(`Avance actualizado (${reportDate}): ${rows.length} sucursales`);
       }
+      syncAndroidWidget();
       if (!opts?.quiet) {
         playUploadSuccessSound();
         renderTabContent();
@@ -5668,6 +6316,7 @@ async function copyTxt(){
     addCobExtraSheet,
     exportCobConcentradoXlsx,
     openCobMailTableModal,
+    copyCobSimpleList,
     buildMailTable,
     preserveScrollRender,
     toggleMailDocSelection,
@@ -5702,7 +6351,8 @@ async function copyTxt(){
     exportClientDesgloseXlsx,
     appendQuickClient,
     saveBulkClients,
-    restoreDefaultClients,
+    openClearClientsPinModal,
+    verifyPinAndClearClients,
     saveExtraCols,
     openPurgePinModal,
     verifyPinAndPurge,
@@ -5726,6 +6376,8 @@ async function copyTxt(){
     buildPublicOrderDoc,
     toast,
     formatDMY,
+    todayISO,
+    currentYM,
   });
 
   // ---------- Arranque ----------
@@ -5733,5 +6385,12 @@ async function copyTxt(){
   applyTheme();
   setInterval(applyChristmasMode, 60 * 60 * 1000);
   attachButtonClickSoundListener();
+  window.addEventListener('mdsuite:widgetAction', () => {
+    void applyPendingWidgetNavigation();
+  });
+  document.addEventListener('resume', () => {
+    void applyPendingWidgetNavigation();
+    syncAndroidWidget();
+  });
   renderAuthOrApp();
 }
