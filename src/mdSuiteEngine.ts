@@ -4,7 +4,7 @@
 
 import {
   buildFallbackDocFromText,
-  consumeAndroidWidgetTab,
+  consumeAndroidWidgetAction,
   copyRichHtmlToClipboard,
   dataUrlToFileSync,
   downloadBlobUniversal,
@@ -16,6 +16,7 @@ import {
   renderSharePngDataUrl,
   shareFileWithFallback,
   shareTextWithFallback,
+  syncAndroidExpressInventory,
   updateAndroidVentasWidget,
   type ShareDocPayload,
 } from './shareDocument';
@@ -194,7 +195,6 @@ export function initMdSuite() {
 
     envPeriod: 'DAY',
     envCarrier: 'ALL',
-    envStatusFilter: 'ALL',
     envDate: '',
     envMonth: '',
     envSearch: '',
@@ -609,19 +609,48 @@ export function initMdSuite() {
     };
   }
   let _widgetSyncPending = false;
-  function syncAndroidWidget() {
+  let _lastExpInvRef: any = null;
+  let _lastExpStamp = '';
+  function syncAndroidWidget(forceExpress = false) {
     if (_widgetSyncPending) return;
     _widgetSyncPending = true;
     setTimeout(() => {
       _widgetSyncPending = false;
       void updateAndroidVentasWidget(computeGlobalVentasWidgetPayload());
+      const curStamp = String(State.meta.exActStamp || (State.inventory.length ? 'Catálogo local' : 'Sin catálogo'));
+      if (forceExpress || _lastExpInvRef !== State.inventory || _lastExpStamp !== curStamp) {
+        _lastExpInvRef = State.inventory;
+        _lastExpStamp = curStamp;
+        const compactItems: [string, string, number][] = (State.inventory || [])
+          .filter((it: any) => it && it.code)
+          .map((it: any) => [
+            String(it.code || '').trim().toUpperCase(),
+            String(it.description || '').trim(),
+            Math.trunc(numVal(it.available)),
+          ]);
+        void syncAndroidExpressInventory(compactItems, curStamp);
+      }
     }, 60);
   }
   const VALID_WIDGET_TABS = new Set(['existencias', 'cobranza', 'envios', 'ventas', 'clientes', 'cargas']);
   async function applyPendingWidgetNavigation() {
-    const tab = await consumeAndroidWidgetTab();
-    if (tab && VALID_WIDGET_TABS.has(tab) && isSessionValid()) {
-      if (State.tab !== tab) selectTab(tab);
+    const act = await consumeAndroidWidgetAction();
+    if (!act.tab || !VALID_WIDGET_TABS.has(act.tab) || !isSessionValid()) return;
+    let changed = false;
+    if (act.tab === 'existencias' && act.sub && ['CONSULTA', 'EXPRESS', 'LOTE', 'PUBLICO'].includes(act.sub)) {
+      if (State.exSub !== act.sub) {
+        State.exSub = act.sub;
+        changed = true;
+      }
+      if (act.sub === 'EXPRESS' && act.query) {
+        State.exExpressQ = act.query;
+        changed = true;
+      }
+    }
+    if (State.tab !== act.tab) {
+      selectTab(act.tab);
+    } else if (changed) {
+      renderTabContent();
     }
   }
   function saveKey(lsKey: string, val: any): boolean {
@@ -1061,6 +1090,7 @@ export function initMdSuite() {
     State.auth.demoExpiresAt = 0;
     saveKey(LS_KEYS.AUTH, State.auth);
     if (pinEl) pinEl.value = '';
+    syncAndroidWidget(true);
     renderAuthOrApp();
     showWelcomeCard(
       State.auth.fullName || State.auth.username,
@@ -1095,6 +1125,7 @@ export function initMdSuite() {
     saveKey(LS_KEYS.DESGLOSE, State.desglose);
     saveKey(LS_KEYS.META, State.meta);
     saveKey(LS_KEYS.AUTH, State.auth);
+    syncAndroidWidget(true);
     renderAuthOrApp();
     showWelcomeCard('Usuario Demo', 'Modo Demo · 2 horas', 'Explora la suite con los 3 clientes de ejemplo.');
   }
@@ -1568,12 +1599,48 @@ export function initMdSuite() {
     };
   }
 
+  let _invSearchCache: {
+    ref: any[];
+    len: number;
+    exactMap: Map<string, any>;
+    entries: {item: any; upperCode: string; normHay: string}[];
+  } | null = null;
+  function getInventorySearchIndex() {
+    const inv = Array.isArray(State.inventory) ? State.inventory : [];
+    if (_invSearchCache && _invSearchCache.ref === inv && _invSearchCache.len === inv.length) {
+      return _invSearchCache;
+    }
+    const exactMap = new Map<string, any>();
+    const entries = new Array<{item: any; upperCode: string; normHay: string}>(inv.length);
+    for (let i = 0; i < inv.length; i++) {
+      const it = inv[i];
+      const upperCode = String(it?.code || '').trim().toUpperCase();
+      if (upperCode && !exactMap.has(upperCode)) exactMap.set(upperCode, it);
+      entries[i] = {
+        item: it,
+        upperCode,
+        normHay: norm((it?.code || '') + ' ' + (it?.description || '')),
+      };
+    }
+    _invSearchCache = {ref: inv, len: inv.length, exactMap, entries};
+    return _invSearchCache;
+  }
+
   function renderExSingleResultsHtml() {
     const disc = Math.min(100, Math.max(0, numVal(State.exSingleDisc)));
     const cli = State.clients.find((c: any) => c.code === State.exSingleCli);
     const cliLbl = cli ? `${cli.code} - ${cli.name}` : '';
     const qN = norm(State.exSingleQ);
-    const matches = qN ? State.inventory.filter((it: any) => norm(it.code + ' ' + it.description).includes(qN)).slice(0, 40) : [];
+    const matches: any[] = [];
+    if (qN) {
+      const {entries} = getInventorySearchIndex();
+      for (let i = 0; i < entries.length; i++) {
+        if (entries[i].normHay.includes(qN)) {
+          matches.push(entries[i].item);
+          if (matches.length >= 40) break;
+        }
+      }
+    }
     if (!qN) {
       return `<div class="empty-box"><b>Escribe un código o nombre de refacción</b><div style="font-size:12.5px;margin-top:4px">1–10 pzas: Disponibilidad limitada (1 resaltada en naranja) · &gt;10: Disponible · Cliente: ${esc(cliLbl || 'Sin cliente')}</div></div>`;
     }
@@ -1788,10 +1855,20 @@ export function initMdSuite() {
     if (!qRaw) {
       return `<div class="empty-box"><b>Escribe o pega un código</b><div style="font-size:12.5px;margin-top:4px">Coincidencia instantánea al escribir · Muestra únicamente código, descripción y disponibilidad</div></div>`;
     }
-    const normCode = (v: any) => String(v || '').trim().toUpperCase();
-    const exact = State.inventory.find((it: any) => normCode(it.code) === qRaw);
-    const prefixMatches = exact ? [] : State.inventory.filter((it: any) => normCode(it.code).startsWith(qRaw));
-    const subMatches = exact || prefixMatches.length ? [] : State.inventory.filter((it: any) => normCode(it.code).includes(qRaw));
+    const {exactMap, entries} = getInventorySearchIndex();
+    const exact = exactMap.get(qRaw) || null;
+    const prefixMatches: any[] = [];
+    const subMatches: any[] = [];
+    if (!exact) {
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (entry.upperCode.startsWith(qRaw)) {
+          if (prefixMatches.length < 6) prefixMatches.push(entry.item);
+        } else if (!prefixMatches.length && entry.upperCode.includes(qRaw)) {
+          if (subMatches.length < 6) subMatches.push(entry.item);
+        }
+      }
+    }
     const candidates = exact ? [exact] : prefixMatches.length ? prefixMatches : subMatches;
     if (!candidates.length) {
       return `<div class="card red">
@@ -1882,7 +1959,16 @@ export function initMdSuite() {
   }
   function renderExPubResultsHtml() {
     const pq = norm(State.pubQ);
-    const pubMatches = pq ? State.inventory.filter((it: any) => norm(it.code + ' ' + it.description).includes(pq)).slice(0, 30) : [];
+    const pubMatches: any[] = [];
+    if (pq) {
+      const {entries} = getInventorySearchIndex();
+      for (let i = 0; i < entries.length; i++) {
+        if (entries[i].normHay.includes(pq)) {
+          pubMatches.push(entries[i].item);
+          if (pubMatches.length >= 30) break;
+        }
+      }
+    }
     return pubMatches
       .map((it: any) => {
         const av = getInventoryAvailability(it.available);
@@ -2323,6 +2409,7 @@ const ACT_TEXT=${JSON.stringify(actText).replace(/</g, '\\u003c')};
 const CART=new Map();
 let SHARE_STATE=null;
 function norm(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').trim();}
+const EX_HAY=EX.map(function(x){return norm(x[0]+' '+x[1]);});
 function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]||c;});}
 function toast(msg){const el=document.getElementById('toastEl');el.textContent=msg;el.classList.remove('hidden');clearTimeout(window._tId);window._tId=setTimeout(function(){el.classList.add('hidden');},2800);}
 function isXmasSeason(){const d=new Date();return d.getMonth()===11&&d.getDate()>=1&&d.getDate()<=31;}
@@ -2349,7 +2436,10 @@ function renderSearch(){
   const q=norm(document.getElementById('q').value);
   const out=document.getElementById('resultsArea');
   if(!q){out.innerHTML='<div class="empty-box"><b>Escribe un código o nombre de refacción</b><div style="font-size:12px;margin-top:4px">1–10 pzas: Disponibilidad limitada (1 resaltada en naranja) · &gt;10: Disponible</div></div>';return;}
-  const hits=EX.filter(function(x){return norm(x[0]+' '+x[1]).indexOf(q)>=0;}).slice(0,30);
+  const hits=[];
+  for(var i=0;i<EX.length;i++){
+    if(EX_HAY[i].indexOf(q)>=0){hits.push(EX[i]);if(hits.length>=30)break;}
+  }
   if(!hits.length){out.innerHTML='<div class="empty-box">Sin coincidencias para "'+esc(document.getElementById('q').value)+'"</div>';return;}
   out.innerHTML=hits.map(function(x){
     const ti=tierInfo(x[2]);
@@ -3950,250 +4040,23 @@ async function copyTxt(){
   /* ============================================================================
      3. ENVÍOS (Estrella, Estafeta, Paquete Express · Último Semestre)
   ============================================================================ */
-  function normalizeDeliveryKey(raw: any): string {
-    const s = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const m = s.match(/^E?(\d{4,10})$/);
-    return m ? m[1] : '';
-  }
-  function extractDeliveryTokens(...parts: any[]): {display: string; keys: string[]} {
-    const seen = new Set<string>();
-    const ordered: string[] = [];
-    const text = parts.map((p) => String(p || '')).join(' ');
-    const explicitMatches = text.matchAll(/\bE[-\s_]*(\d{4,10})\b/gi);
-    for (const m of explicitMatches) {
-      if (m[1] && !seen.has(m[1])) {
-        seen.add(m[1]);
-        ordered.push(m[1]);
-      }
-    }
-    if (!ordered.length) {
-      const bareMatches = text.matchAll(/\b(\d{6,9})\b/g);
-      for (const m of bareMatches) {
-        if (m[1] && !seen.has(m[1])) {
-          seen.add(m[1]);
-          ordered.push(m[1]);
-        }
-      }
-    }
-    return {
-      display: ordered.map((k) => `E-${k}`).join(' · '),
-      keys: ordered,
-    };
-  }
-  function cleanFuzzyName(s: any): string {
-    return norm(s)
-      .replace(/\b(s\s*a\s*de\s*c\s*v|sa\s*de\s*cv|s\s*de\s*r\s*l|sc|rl|de|del|la|las|los|el|y)\b/g, ' ')
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
-  function diceSimilarity(a: string, b: string): number {
-    if (!a || !b) return 0;
-    if (a === b) return 1;
-    if (a.length < 2 || b.length < 2) return 0;
-    const bigrams = new Map<string, number>();
-    for (let i = 0; i < a.length - 1; i++) {
-      const bg = a.slice(i, i + 2);
-      bigrams.set(bg, (bigrams.get(bg) || 0) + 1);
-    }
-    let hits = 0;
-    for (let i = 0; i < b.length - 1; i++) {
-      const bg = b.slice(i, i + 2);
-      const cnt = bigrams.get(bg) || 0;
-      if (cnt > 0) {
-        bigrams.set(bg, cnt - 1);
-        hits++;
-      }
-    }
-    return (2 * hits) / (a.length + b.length - 2);
-  }
-  function editDistanceBounded(a: string, b: string, maxDist = 2): number {
-    if (Math.abs(a.length - b.length) > maxDist) return maxDist + 1;
-    const dp: number[] = Array.from({length: b.length + 1}, (_, j) => j);
-    for (let i = 1; i <= a.length; i++) {
-      let prev = dp[0];
-      dp[0] = i;
-      let rowMin = dp[0];
-      for (let j = 1; j <= b.length; j++) {
-        const tmp = dp[j];
-        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-        dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
-        prev = tmp;
-        if (dp[j] < rowMin) rowMin = dp[j];
-      }
-      if (rowMin > maxDist) return maxDist + 1;
-    }
-    return dp[b.length];
-  }
-  function fuzzyNameMatchScore(query: string, targetText: string): number {
-    const qClean = cleanFuzzyName(query);
-    const tClean = cleanFuzzyName(targetText);
-    if (!qClean || !tClean) return 0;
-    if (tClean.includes(qClean)) return 1;
-    const qTokens = qClean.split(' ').filter((w) => w.length >= 2);
-    const tTokens = tClean.split(' ').filter((w) => w.length >= 2);
-    if (!qTokens.length || !tTokens.length) return 0;
-    let totalScore = 0;
-    for (const qt of qTokens) {
-      let best = 0;
-      for (const tt of tTokens) {
-        if (tt.includes(qt) || qt.includes(tt)) {
-          best = 1;
-          break;
-        }
-        const dice = diceSimilarity(qt, tt);
-        let edScore = 0;
-        if (qt.length >= 4 && tt.length >= 4) {
-          const maxD = qt.length >= 7 ? 2 : 1;
-          const d = editDistanceBounded(qt, tt, maxD);
-          if (d <= maxD) edScore = 1 - d / Math.max(qt.length, tt.length);
-        }
-        best = Math.max(best, dice, edScore);
-      }
-      if (best < 0.56) return 0;
-      totalScore += best;
-    }
-    const wholeDice = diceSimilarity(qClean, tClean);
-    return Math.max(totalScore / qTokens.length, wholeDice);
-  }
-  function buildCobDeliveryLookup(cMap: Map<string, string>) {
-    const map = new Map<string, {clientCode: string; clientName: string; docNumber: string; serie: string}>();
-    const put = (key: string, d: any, prefer = false) => {
-      if (!key) return;
-      if (!prefer && map.has(key)) return;
-      const code = normalizeClientCode(d.clientCode) || String(d.clientCode || '').trim().toUpperCase();
-      if (!code) return;
-      map.set(key, {
-        clientCode: code,
-        clientName: cMap.get(code) || String(d.clientName || '').trim(),
-        docNumber: String(d.docNumber || key).trim(),
-        serie: String(d.serie || '').trim(),
-      });
-    };
-    State.receivables.forEach((d: any) => {
-      const isDelivery = /entreg/i.test(String(d.docClass || '')) || String(d.serie || '').toUpperCase() === 'ENTREFAC';
-      const docKey = normalizeDeliveryKey(d.docNumber);
-      if (docKey) put(docKey, d, isDelivery);
-      const extra = extractDeliveryTokens(d.reference, d.proforma);
-      extra.keys.forEach((k) => put(k, d, false));
-    });
-    return map;
-  }
-  function resolveEnvShipment(
-    r: any,
-    cMap: Map<string, string>,
-    cobDelMap: Map<string, {clientCode: string; clientName: string; docNumber: string; serie: string}>,
-  ) {
-    const extraText = r.extraCols ? Object.values(r.extraCols).join(' ') : '';
-    const extraDestReason = r.extraCols
-      ? String(Object.entries(r.extraCols).find(([k]) => norm(k).includes('razon social'))?.[1] || '').trim()
-      : '';
-    const delInfo = extractDeliveryTokens(r.delivery, r.reference, r.tracking, extraText);
-    const rawCode = String(r.clientCode || '').trim().toUpperCase();
-    const normCode = normalizeClientCode(rawCode);
-    const rawName = String(r.rawClientName || r.clientName || '').trim();
-    const recipient = String(r.recipient || '').trim();
-    const destReason = String(r.destReason || extraDestReason || '').trim();
-
-    let resolvedCode = '';
-    let resolvedName = '';
-    let matchSource: 'CATALOGO' | 'ENTREGA' | 'NOMBRE_APROX' | 'SIN_CODIGO' = 'SIN_CODIGO';
-    let matchedDeliveryKey = '';
-
-    if (rawCode && cMap.has(rawCode)) {
-      resolvedCode = rawCode;
-      resolvedName = cMap.get(rawCode)!;
-      matchSource = 'CATALOGO';
-    } else if (normCode && cMap.has(normCode)) {
-      resolvedCode = normCode;
-      resolvedName = cMap.get(normCode)!;
-      matchSource = 'CATALOGO';
-    }
-
-    if (!resolvedCode && delInfo.keys.length) {
-      for (const dk of delInfo.keys) {
-        const hit = cobDelMap.get(dk);
-        if (hit) {
-          resolvedCode = hit.clientCode;
-          resolvedName = hit.clientName || cMap.get(hit.clientCode) || rawName || destReason || recipient || hit.clientCode;
-          matchSource = 'ENTREGA';
-          matchedDeliveryKey = `E-${dk}`;
-          break;
-        }
-      }
-    }
-
-    if (!resolvedCode && (destReason || recipient || rawName)) {
-      const probes = [destReason, recipient, rawName].filter(Boolean);
-      let bestCli: any = null;
-      let bestScore = 0;
-      for (const probe of probes) {
-        for (const c of State.clients) {
-          const sc = fuzzyNameMatchScore(probe, c.name);
-          if (sc > bestScore) {
-            bestScore = sc;
-            bestCli = c;
-          }
-        }
-      }
-      if (bestCli && bestScore >= 0.78) {
-        resolvedCode = bestCli.code;
-        resolvedName = bestCli.name;
-        matchSource = 'NOMBRE_APROX';
-      }
-    }
-
-    if (!resolvedCode) {
-      resolvedName = rawName || destReason || recipient || (delInfo.display ? `Entrega ${delInfo.display}` : 'CLIENTE POR IDENTIFICAR');
-    }
-
-    return {
-      ...r,
-      resolvedCode,
-      resolvedName,
-      rawCode,
-      rawName,
-      destReason,
-      matchSource,
-      deliveries: delInfo.keys,
-      deliveryDisplay: matchedDeliveryKey || delInfo.display,
-    };
-  }
-
   function renderEnvios() {
     syncDefaultDates(false);
     const carriers = ['ALL', ...Array.from(new Set<string>(State.shipments.map((s: any) => s.carrier))).sort()];
-    const envSummary = State.envSummary || null;
-    const summaryBarHtml =
-      State.envApplied && envSummary
-        ? `<div class="cob-mail-summary-bar" style="margin-bottom:10px">
-            <div>
-              <b>${State.envGroups.length}</b> grupo(s) · <b>${envSummary.totalGuides}</b> guía(s)
-              ${envSummary.byDelivery > 0 ? ` · <span class="badge b-info">🔗 ${envSummary.byDelivery} por entrega</span>` : ''}
-              ${envSummary.unidentified > 0 ? ` · <span class="badge b-warn">⚠️ ${envSummary.unidentified} sin cód.</span>` : ''}
-            </div>
-          </div>`
-        : '';
-
     const resHtml = !State.envApplied
-      ? `<div class="empty-box">Presiona <b>Aplicar Filtro</b> o busca por número de cliente, nombre o entrega (ej. <b>E-5153219</b>).</div>`
+      ? `<div class="empty-box">Presiona <b>Aplicar Filtro</b> o busca un cliente o guía.</div>`
       : !State.envGroups.length
         ? `<div class="empty-box"><div>No se encontraron guías con ese filtro (último semestre).</div>${State.envPeriod !== 'ALL' ? `<button type="button" class="btn btn-sec btn-sm" style="margin-top:8px" onclick="State.envPeriod='ALL';applyEnvFilter()">Buscar en Todas las Fechas (TODO)</button>` : ''}</div>`
-        : summaryBarHtml +
-          State.envGroups
+        : State.envGroups
             .map(
               (g: any, gi: number) => `<div class="card cyan">
         <div class="chip-scroll">
           ${g.carriers.map((c: string) => `<span class="badge b-info">${esc(c)}</span>`).join('')}
           <span class="badge b-neutral">${esc(g.date)}</span>
-          ${g.deliveriesDisplay ? `<span class="badge b-info">📦 ${esc(g.deliveriesDisplay)}</span>` : ''}
-          ${g.matchSource === 'ENTREGA' ? `<span class="badge b-ok">🔗 Identificado por Entrega</span>` : ''}
-          ${g.matchSource === 'NOMBRE_APROX' ? `<span class="badge b-warn">✨ Nombre aproximado</span>` : ''}
-          ${g.matchSource === 'SIN_CODIGO' ? `<span class="badge b-warn">⚠️ Sin cód. cliente</span>` : ''}
           ${g.items.length > 1 ? `<span class="badge b-warn">${g.items.length} guías agrupadas</span>` : ''}
           ${g.totalBoxes > 0 ? `<span class="badge b-ok">${g.totalBoxes} cajas</span>` : ''}
         </div>
-        <div style="font-weight:700;font-size:15px">${g.clientCode ? `${esc(g.clientCode)} · ` : ''}${esc(g.clientName)}</div>
+        <div style="font-weight:700;font-size:15px">${esc(g.clientCode)} · ${esc(g.clientName)}</div>
         ${g.items
           .map(
             (it: any, idx: number) => `<div class="divider"></div>
@@ -4202,7 +4065,7 @@ async function copyTxt(){
               <div class="mono" style="font-weight:800;font-size:13px;color:var(--primary)">${g.items.length > 1 ? `${idx + 1}. ` : ''}Guía: ${esc(it.guide)}</div>
               ${it.destReason ? `<div style="font-size:12px;color:var(--text);margin-top:2px">Razón social destino: <b>${esc(it.destReason)}</b></div>` : ''}
               ${it.recipient ? `<div style="font-size:12px;color:var(--muted);margin-top:1px">Destinatario: <b>${esc(it.recipient)}</b></div>` : ''}
-              <div style="font-size:12px;color:var(--muted);margin-top:2px">${esc(it.carrier)} · ${esc(it.reference || 'Sin ref.')}${it.deliveryDisplay ? ` · Entrega: <b>${esc(it.deliveryDisplay)}</b>` : ''}${it.boxes ? ` · ${it.boxes} caja(s)` : ''}</div>
+              <div style="font-size:12px;color:var(--muted);margin-top:2px">${esc(it.carrier)} · ${esc(it.reference || 'Sin ref.')}${it.boxes ? ` · ${it.boxes} caja(s)` : ''}</div>
               ${extraBadgeHtml(it.extraCols)}
             </div>
             <span class="badge b-ok">${esc(it.status)}</span>
@@ -4211,7 +4074,7 @@ async function copyTxt(){
           .join('')}
         <div class="grid-2" style="margin-top:10px">
           <button class="btn btn-sec btn-sm" onclick="copyText(State.envGroups[${gi}].waText,'Guía copiada')">📋 Copiar</button>
-          <button class="btn btn-green btn-sm" data-code="${esc(g.clientCode || g.deliveriesDisplay || 'ENVIO')}" onclick="shareViaSystemMenu(State.envGroups[${gi}].waText,'Guía · '+this.dataset.code,State.envGroups[${gi}].doc)">📤 Compartir</button>
+          <button class="btn btn-green btn-sm" data-code="${esc(g.clientCode)}" onclick="shareViaSystemMenu(State.envGroups[${gi}].waText,'Guía · '+this.dataset.code,State.envGroups[${gi}].doc)">📤 Compartir</button>
         </div>
       </div>`,
             )
@@ -4232,15 +4095,8 @@ async function copyTxt(){
           <select class="sel" style="margin-bottom:8px" onchange="State.envCarrier=this.value">
             ${carriers.map((c) => `<option value="${esc(c)}" ${State.envCarrier === c ? 'selected' : ''}>${c === 'ALL' ? 'Todas' : esc(c)}</option>`).join('')}
           </select>
-          <label class="field-lbl">Estatus de identificación / entrega</label>
-          <select class="sel" style="margin-bottom:8px" onchange="State.envStatusFilter=this.value">
-            <option value="ALL" ${State.envStatusFilter === 'ALL' ? 'selected' : ''}>Todas las guías</option>
-            <option value="WITH_DELIVERY" ${State.envStatusFilter === 'WITH_DELIVERY' ? 'selected' : ''}>Solo con número de entrega (E-...)</option>
-            <option value="RESOLVED_DELIVERY" ${State.envStatusFilter === 'RESOLVED_DELIVERY' ? 'selected' : ''}>Identificadas por entrega (cruce Cobranza)</option>
-            <option value="UNIDENTIFIED" ${State.envStatusFilter === 'UNIDENTIFIED' ? 'selected' : ''}>Sin código de cliente (por identificar)</option>
-          </select>
-          <label class="field-lbl">Buscar por cliente, nombre o entrega</label>
-          <input class="inp" placeholder="Ej. C000339, E-5153219 o nombre..." style="margin-bottom:10px" value="${esc(State.envSearch)}" oninput="State.envSearch=this.value" onkeydown="if(event.key==='Enter')applyEnvFilter()" />
+          <label class="field-lbl">Buscar cliente o guía</label>
+          <input class="inp" placeholder="Código, nombre, razón social o guía..." style="margin-bottom:10px" value="${esc(State.envSearch)}" oninput="State.envSearch=this.value" onkeydown="if(event.key==='Enter')applyEnvFilter()" />
           <button class="btn btn-pri" style="width:100%" onclick="applyEnvFilter()">Aplicar Filtro</button>
         </div>
         <div>${resHtml}</div>
@@ -4248,12 +4104,7 @@ async function copyTxt(){
   }
   function applyEnvFilter() {
     const cMap = new Map<string, string>(State.clients.map((c: any) => [c.code.toUpperCase(), c.name]));
-    const cobDelMap = buildCobDeliveryLookup(cMap);
-    const qRaw = String(State.envSearch || '').trim();
-    const q = norm(qRaw);
-    const qDeliveryKey = normalizeDeliveryKey(qRaw);
-    const qCodeNorm = normalizeClientCode(qRaw);
-    const qWords = q.split(/\s+/).filter(Boolean);
+    const q = norm(State.envSearch);
     const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
     const maxDate = State.shipments.reduce((m: string, s: any) => {
       const sd = excelDateToISO(s.shipDate);
@@ -4268,124 +4119,66 @@ async function copyTxt(){
       }
     }
 
-    const resolvedAll = State.shipments.map((s: any) => resolveEnvShipment(s, cMap, cobDelMap));
-    const scoredMatches: {item: any; score: number}[] = [];
-
-    for (const r of resolvedAll) {
+    const filtered = State.shipments.filter((r: any) => {
+      if (!cMap.has(r.clientCode)) return false;
       const shipIso = excelDateToISO(r.shipDate);
-      if (ISO_DATE_RE.test(shipIso) && shipIso < cutoffDt) continue;
-      if (State.envCarrier !== 'ALL' && r.carrier !== State.envCarrier) continue;
-      if (State.envPeriod === 'DAY' && State.envDate && shipIso !== State.envDate) continue;
-      if (State.envPeriod === 'MONTH' && State.envMonth && !shipIso.startsWith(State.envMonth)) continue;
-      if (State.envStatusFilter === 'WITH_DELIVERY' && !r.deliveries.length) continue;
-      if (State.envStatusFilter === 'RESOLVED_DELIVERY' && r.matchSource !== 'ENTREGA') continue;
-      if (State.envStatusFilter === 'UNIDENTIFIED' && r.matchSource !== 'SIN_CODIGO') continue;
-
-      if (!q) {
-        scoredMatches.push({item: r, score: 1});
-        continue;
+      if (ISO_DATE_RE.test(shipIso) && shipIso < cutoffDt) return false;
+      if (State.envCarrier !== 'ALL' && r.carrier !== State.envCarrier) return false;
+      if (State.envPeriod === 'DAY' && State.envDate && shipIso !== State.envDate) return false;
+      if (State.envPeriod === 'MONTH' && State.envMonth && !shipIso.startsWith(State.envMonth)) return false;
+      if (q) {
+        const hay = norm(`${r.clientCode} ${cMap.get(r.clientCode) || r.clientName} ${r.guide} ${r.tracking} ${r.reference} ${r.destReason || ''} ${r.recipient || ''}`);
+        if (!hay.includes(q)) return false;
       }
-
-      let score = 0;
-      if (qDeliveryKey && r.deliveries.includes(qDeliveryKey)) {
-        score = Math.max(score, 100);
-      }
-      if (qCodeNorm && (r.resolvedCode === qCodeNorm || r.rawCode === qCodeNorm)) {
-        score = Math.max(score, 98);
-      }
-      const haystack = norm(
-        `${r.carrier} ${r.guide} ${r.tracking} ${r.resolvedCode} ${r.rawCode} ${r.resolvedName} ${r.rawName} ${r.destReason} ${r.recipient} ${r.reference} ${r.deliveryDisplay} ${r.deliveries.join(' ')}`,
-      );
-      if (haystack.includes(q)) {
-        score = Math.max(score, 90);
-      } else if (qWords.length > 1 && qWords.every((w) => haystack.includes(w))) {
-        score = Math.max(score, 85);
-      }
-
-      if (score === 0 && cleanFuzzyName(qRaw).length >= 3) {
-        const fuzzyScore = Math.max(
-          fuzzyNameMatchScore(qRaw, r.resolvedName),
-          fuzzyNameMatchScore(qRaw, r.destReason),
-          fuzzyNameMatchScore(qRaw, r.recipient),
-          fuzzyNameMatchScore(qRaw, r.rawName),
-        );
-        if (fuzzyScore >= 0.62) {
-          score = Math.round(fuzzyScore * 75);
-        }
-      }
-
-      if (score > 0) scoredMatches.push({item: r, score});
-    }
-
-    const filtered = scoredMatches.map((x) => x.item);
-    const map = new Map<string, {items: any[]; maxScore: number}>();
-    scoredMatches.forEach(({item: r, score}) => {
-      const groupId =
-        r.resolvedCode ||
-        (r.deliveries.length ? `DEL_${r.deliveries[0]}` : '') ||
-        (r.destReason ? `RS_${norm(r.destReason)}` : '') ||
-        (r.recipient ? `REC_${norm(r.recipient)}` : '') ||
-        `GUIDE_${r.guide}`;
-      const k = `${groupId}__${r.shipDate || 'SIN'}`;
-      if (!map.has(k)) map.set(k, {items: [], maxScore: score});
-      const bucket = map.get(k)!;
-      bucket.items.push(r);
-      if (score > bucket.maxScore) bucket.maxScore = score;
+      return true;
     });
 
-    let byDelivery = 0;
-    let unidentified = 0;
-    filtered.forEach((x) => {
-      if (x.matchSource === 'ENTREGA') byDelivery++;
-      if (x.matchSource === 'SIN_CODIGO') unidentified++;
+    const map = new Map<string, any[]>();
+    filtered.forEach((r: any) => {
+      const k = `${r.clientCode}__${r.shipDate || 'SIN'}`;
+      if (!map.has(k)) map.set(k, []);
+      map.get(k)!.push(r);
     });
-    State.envSummary = {totalGuides: filtered.length, byDelivery, unidentified};
 
     State.envGroups = Array.from(map.values())
-      .map(({items: list, maxScore}) => {
+      .map((list: any[]) => {
         const f = list[0];
         const totalBoxes = list.reduce((s, x) => s + (parseInt(String(x.boxes).replace(/\D/g, ''), 10) || 0), 0);
         const carriers = Array.from(new Set(list.map((x) => x.carrier)));
         const recipients = Array.from(new Set(list.map((x) => x.recipient).filter(Boolean)));
         const destReasons = Array.from(new Set(list.map((x) => x.destReason).filter(Boolean)));
-        const deliveriesAll = Array.from(new Set(list.flatMap((x) => x.deliveries || []))).map((k) => `E-${k}`);
-        const deliveriesDisplay = deliveriesAll.join(' · ');
-        const cCode = f.resolvedCode || '';
-        const cName = f.resolvedName || 'CLIENTE POR IDENTIFICAR';
-        const matchSource = f.matchSource;
-        const clientLabel = cCode ? `${cCode} - ${cName}` : cName;
+        const cCode = f.clientCode;
+        const cName = cMap.get(cCode) || f.clientName;
         const waText = [
           `*${list.length > 1 ? 'Guías de envío Refacciones MD' : 'Guía de envío Refacciones MD'}*`,
-          `Cliente: *${clientLabel}*${matchSource === 'ENTREGA' ? ' _(identificado por entrega)_' : ''}`,
-          ...(deliveriesDisplay ? [`Entrega: *${deliveriesDisplay}*`] : []),
+          `Cliente: *${cCode} - ${cName}*`,
           ...(destReasons.length ? [`Razón social destino: *${destReasons.join(' / ')}*`] : []),
           ...(recipients.length ? [`Destinatario: *${recipients.join(' / ')}*`] : []),
           `Fecha: *${f.shipDate}*${totalBoxes ? ` · Total: *${totalBoxes} caja(s)*` : ''}`,
           '',
           ...list.map((it, i) => {
             const destTxt = [it.destReason, it.recipient].filter((v, vi, a) => v && a.indexOf(v) === vi).join(' / ');
-            return `${list.length > 1 ? `${i + 1}. ` : '• '}*${it.carrier}* | Guía: *${it.guide}*${it.deliveryDisplay ? ` | ${it.deliveryDisplay}` : ''}${destTxt ? ` | Destino: ${destTxt}` : ''}${it.reference ? ` | ${it.reference}` : ''}`;
+            return `${list.length > 1 ? `${i + 1}. ` : '• '}*${it.carrier}* | Guía: *${it.guide}*${destTxt ? ` | Destino: ${destTxt}` : ''}${it.reference ? ` | ${it.reference}` : ''}`;
           }),
         ].join('\n');
         const doc: ShareDocPayload = {
           title: list.length > 1 ? 'Guías de Envío de Refacciones' : 'Guía de Envío de Refacciones',
-          subtitle: cCode ? `${cCode} · ${cName}` : cName,
+          subtitle: `${cCode} · ${cName}`,
           badge: carriers.join(' / '),
-          filenameBase: buildDocFilename('GUI', cCode || deliveriesAll[0] || 'GENERAL', f.shipDate || todayISO()),
+          filenameBase: buildDocFilename('GUI', cCode, f.shipDate || todayISO()),
           text: waText,
           meta: [
-            {label: 'Cliente', value: clientLabel},
-            ...(deliveriesDisplay ? [{label: 'Entrega', value: deliveriesDisplay}] : []),
+            {label: 'Cliente', value: `${cCode} - ${cName}`},
             ...(destReasons.length ? [{label: 'Razón social destino', value: destReasons.join(' / ')}] : []),
             {label: 'Fecha de Envío', value: formatDMY(f.shipDate) || 'Sin fecha'},
             ...(recipients.length ? [{label: 'Destinatario', value: recipients.join(' / ')}] : []),
             {label: 'Resumen', value: `${list.length} guía(s)${totalBoxes ? ` · ${totalBoxes} caja(s)` : ''}`},
           ],
           columns: [
-            {header: 'Paquetería', align: 'left', widthWeight: 16},
-            {header: 'Guía', align: 'left', widthWeight: 19, mono: true},
-            {header: 'Razón social / Destinatario', align: 'left', widthWeight: 26},
-            {header: 'Entrega / Referencia', align: 'left', widthWeight: 21, mono: true},
+            {header: 'Paquetería', align: 'left', widthWeight: 18},
+            {header: 'Guía', align: 'left', widthWeight: 20, mono: true},
+            {header: 'Razón social / Destinatario', align: 'left', widthWeight: 28},
+            {header: 'Referencia', align: 'left', widthWeight: 16, mono: true},
             {header: 'Cajas', align: 'center', widthWeight: 8},
             {header: 'Estatus', align: 'center', widthWeight: 10},
           ],
@@ -4393,7 +4186,7 @@ async function copyTxt(){
             it.carrier,
             it.guide,
             [it.destReason, it.recipient].filter((v, vi, a) => v && a.indexOf(v) === vi).join(' · ') || '—',
-            [it.deliveryDisplay, it.reference || it.tracking].filter(Boolean).join(' · ') || '—',
+            it.reference || it.tracking || '—',
             it.boxes || '1',
             it.status || 'EN RUTA',
           ]),
@@ -4401,8 +4194,6 @@ async function copyTxt(){
         return {
           clientCode: cCode,
           clientName: cName,
-          matchSource,
-          deliveriesDisplay,
           destReasons,
           date: f.shipDate || 'Sin fecha',
           items: list,
@@ -4411,10 +4202,9 @@ async function copyTxt(){
           totalBoxes,
           waText,
           doc,
-          maxScore,
         };
       })
-      .sort((a, b) => (q ? b.maxScore - a.maxScore : 0) || b.date.localeCompare(a.date) || a.clientCode.localeCompare(b.clientCode))
+      .sort((a, b) => b.date.localeCompare(a.date) || a.clientCode.localeCompare(b.clientCode))
       .slice(0, 60);
     State.envApplied = true;
     renderTabContent();
@@ -5789,39 +5579,21 @@ async function copyTxt(){
           }
           return '';
         };
-        const pushEnvRow = (rawRow: any) => {
-          rows.push({
-            ...rawRow,
-            clientCode: rawRow.clientCode || '',
-            clientName: rawRow.rawClientName || '',
-            delivery: rawRow.delivery || '',
-            destReason: rawRow.destReason || '',
-          });
-        };
-
         if (wb.Sheets['ESTRELLA']) {
           xlsxLib.utils.sheet_to_json(wb.Sheets['ESTRELLA'], {range: 1, defval: ''}).forEach((r: any) => {
-            const rawCli = pickField(r, ['CODIGO DE CLIENTE ', 'CODIGO DE CLIENTE', 'Código de cliente', 'Codigo de cliente', 'ID CLIENTE']);
-            const cliUpper = rawCli.toUpperCase();
-            const normCli = normalizeClientCode(cliUpper);
-            const cli = cMap.has(cliUpper) ? cliUpper : cMap.has(normCli) ? normCli : cliUpper;
+            const cli = pickField(r, ['CODIGO DE CLIENTE ', 'CODIGO DE CLIENTE', 'Código de cliente', 'Codigo de cliente', 'ID CLIENTE']).toUpperCase();
             const guide = pickField(r, ['Guía', 'Guia', 'GUIA']);
-            const ref = `${r['Referencia 1'] || ''} ${r['Referencia 2'] || ''} ${r['Referencia'] || ''}`.trim();
-            const deliv = pickField(r, ['Entrega', 'ENTREGA', 'No. Entrega', 'Número de entrega']);
             const recipient = pickField(r, ['Destinatario', 'DESTINATARIO']);
             const destReason = pickField(r, ['Razón social destino', 'Razon social destino', 'RAZON SOCIAL DESTINO', 'Razón Social Destino']);
-            const rawClientName = pickField(r, ['Nombre del cliente', 'NOMBRE DEL CLIENTE', 'Nombre', 'NOMBRE', 'Cliente']);
-            const delTokens = extractDeliveryTokens(deliv, ref, guide);
-            if (guide || delTokens.keys.length) {
-              pushEnvRow({
+            if (cMap.has(cli) && guide) {
+              rows.push({
                 carrier: 'ESTRELLA',
-                guide: guide || delTokens.display || 'SIN-GUIA',
-                tracking: guide || delTokens.display,
+                guide,
+                tracking: guide,
                 shipDate: excelDateToISO(r['F. Documentación'] || r['F. Documentacion']),
                 clientCode: cli,
-                rawClientName: cMap.get(cli) || rawClientName,
-                reference: ref,
-                delivery: deliv || delTokens.display,
+                clientName: cMap.get(cli),
+                reference: `${r['Referencia 1'] || ''} ${r['Referencia 2'] || ''}`.trim(),
                 status: String(r['Estatus'] || 'PENDIENTE'),
                 boxes: String(r['Número de cajas'] || r['Cajas'] || '1'),
                 recipient,
@@ -5840,25 +5612,19 @@ async function copyTxt(){
             const col33 = String(r[33] || '').trim().toUpperCase();
             const col9 = String(r[9] || '').trim().toUpperCase();
             const is26 = /^C\d+/.test(col33);
-            const rawCli = is26 ? col33 : /^C\d+/.test(col9) ? col9 : '';
-            const normCli = normalizeClientCode(rawCli);
-            const cli = cMap.has(rawCli) ? rawCli : cMap.has(normCli) ? normCli : rawCli;
+            const cli = is26 ? col33 : /^C\d+/.test(col9) ? col9 : '';
             const guide = String(r[2] || '').trim();
-            const rowJoined = Array.isArray(r) ? r.slice(0, 36).map((v: any) => String(v || '').trim()).filter(Boolean).join(' ') : '';
-            const baseRef = is26 ? String(r[4] || '').trim() : String(r[5] || '').trim();
-            const delTokens = extractDeliveryTokens(baseRef, rowJoined);
             const recipient = String(is26 ? r[9] : r[4] || '').trim();
             const destReason = destReasonCol >= 0 ? String(r[destReasonCol] || '').trim() : '';
-            if (guide || delTokens.keys.length) {
-              pushEnvRow({
+            if (cMap.has(cli) && guide) {
+              rows.push({
                 carrier: 'ESTAFETA',
-                guide: guide || delTokens.display || 'SIN-GUIA',
+                guide,
                 tracking: is26 ? String(r[3] || guide) : guide,
                 shipDate: excelDateToISO(is26 ? r[31] : r[3]),
                 clientCode: cli,
-                rawClientName: cMap.get(cli) || '',
-                reference: baseRef || delTokens.display,
-                delivery: delTokens.display,
+                clientName: cMap.get(cli),
+                reference: is26 ? String(r[4] || '') : String(r[5] || ''),
                 status: 'DOCUMENTADO',
                 boxes: '1',
                 recipient,
@@ -5870,28 +5636,19 @@ async function copyTxt(){
         }
         if (wb.Sheets['PAQUETE EXPRESS']) {
           xlsxLib.utils.sheet_to_json(wb.Sheets['PAQUETE EXPRESS'], {defval: ''}).forEach((r: any) => {
-            const rawCli = pickField(r, ['ID CLIENTE', 'CODIGO DE CLIENTE', 'Código de cliente', 'Codigo de cliente']);
-            const cliUpper = rawCli.toUpperCase();
-            const normCli = normalizeClientCode(cliUpper);
-            const cli = cMap.has(cliUpper) ? cliUpper : cMap.has(normCli) ? normCli : cliUpper;
+            const cli = pickField(r, ['ID CLIENTE', 'CODIGO DE CLIENTE', 'Código de cliente', 'Codigo de cliente']).toUpperCase();
             const guide = pickField(r, ['Guía', 'Guia', 'GUIA']);
-            const tracking = String(r['Rastreo'] || guide || '').trim();
-            const ref = pickField(r, ['Referencia', 'REFERENCIA']);
-            const deliv = pickField(r, ['Entrega', 'ENTREGA', 'No. Entrega', 'Número de entrega']);
             const recipient = pickField(r, ['Cliente destino', 'Destinatario', 'DESTINATARIO']);
             const destReason = pickField(r, ['Razón social destino', 'Razon social destino', 'RAZON SOCIAL DESTINO', 'Razón Social Destino']);
-            const rawClientName = pickField(r, ['Nombre cliente', 'NOMBRE CLIENTE', 'Nombre', 'Cliente']);
-            const delTokens = extractDeliveryTokens(deliv, ref, tracking);
-            if (guide || delTokens.keys.length) {
-              pushEnvRow({
+            if (cMap.has(cli) && guide) {
+              rows.push({
                 carrier: 'PAQUETE EXPRESS',
-                guide: guide || delTokens.display || 'SIN-GUIA',
-                tracking: tracking || guide,
+                guide,
+                tracking: String(r['Rastreo'] || guide),
                 shipDate: excelDateToISO(r['Fecha emisión'] || r['Fecha emision']),
                 clientCode: cli,
-                rawClientName: cMap.get(cli) || rawClientName,
-                reference: ref,
-                delivery: deliv || delTokens.display,
+                clientName: cMap.get(cli),
+                reference: pickField(r, ['Referencia', 'REFERENCIA']),
                 status: String(r['Entregada'] || 'EN RUTA'),
                 boxes: String(r['Número de cajas'] || ''),
                 recipient,
@@ -5901,21 +5658,13 @@ async function copyTxt(){
             }
           });
         }
-        const unresolvedCount = rows.filter((x) => !x.clientCode).length;
         State.shipments = rows;
         State.envApplied = false;
-        State.envSummary = null;
         State.meta.envMeta = `${file.name} · ${rows.length} guías · Act. ${stamp}`;
         State.meta.envHub = `Cargado · ${file.name} (${rows.length} guías)`;
         saveKey(LS_KEYS.SHIPMENTS, rows);
         saveKey(LS_KEYS.META, State.meta);
-        if (!opts?.quiet) {
-          toast(
-            unresolvedCount > 0
-              ? `Cargadas ${rows.length} guías (${unresolvedCount} sin cód. de cliente, listas para cruce por entrega)`
-              : `Cargadas ${rows.length} guías de envío`,
-          );
-        }
+        if (!opts?.quiet) toast(`Cargadas ${rows.length} guías de tus clientes`);
       } else if (target === 'ven') {
         const depName = wb.SheetNames.find((n: string) => norm(n).includes('dep')) || wb.SheetNames[0];
         const matrix = xlsxLib.utils.sheet_to_json(wb.Sheets[depName], {header: 1, defval: ''});
@@ -6045,14 +5794,15 @@ async function copyTxt(){
 
       for (const item of DRIVE_FILE_MAP) {
         const entry = data.archivos[item.apiKey];
-        if (!entry || !entry.base64) continue;
+        if (!entry || typeof entry.base64 !== 'string' || !entry.base64.trim()) continue;
         const remoteMod = String(entry.fechaModificacion || data.actualizado || '').trim();
         if (silent && remoteMod && savedMods[item.target] === remoteMod) {
           skippedCount++;
           continue;
         }
         try {
-          const file = base64ToFile(entry.base64, entry.nombre || `${item.apiKey}.xlsx`);
+          const safeName = String(entry.nombre || `${item.apiKey}.xlsx`).replace(/[\\/]+/g, '_');
+          const file = base64ToFile(entry.base64, safeName);
           const ok = await handleExcelUpload(item.target, file, {quiet: true});
           if (ok) {
             updatedCount++;

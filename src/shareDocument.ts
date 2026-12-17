@@ -23,7 +23,11 @@ interface WidgetBridgeNativePlugin {
     avancePct: number;
     reportDate: string;
   }): Promise<{updated: boolean}>;
-  consumePendingAction(): Promise<{tab?: string}>;
+  syncExpressInventory(options: {
+    items: [string, string, number][];
+    updatedStamp: string;
+  }): Promise<{synced: boolean; count: number}>;
+  consumePendingAction(): Promise<{tab?: string; sub?: string; query?: string}>;
 }
 
 const WidgetBridge = registerPlugin<WidgetBridgeNativePlugin>('WidgetBridge');
@@ -1414,7 +1418,7 @@ export async function openOutlookCompose(options: {
 
   if (/android/i.test(ua)) {
     if (webTarget === 'share') {
-      await shareTextWithFallback(subject, plainBody, feedbackToast);
+      await shareTextWithFallback(plainBody, subject, feedbackToast);
       return;
     }
     const androidSchemeUrl = `ms-outlook://emails/new?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(safeBody)}`;
@@ -1433,7 +1437,7 @@ export async function openOutlookCompose(options: {
 
   if (/iPad|iPhone|iPod/i.test(ua)) {
     if (webTarget === 'share') {
-      await shareTextWithFallback(subject, plainBody, feedbackToast);
+      await shareTextWithFallback(plainBody, subject, feedbackToast);
       return;
     }
     const iosUrl = `ms-outlook://compose?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(safeBody)}`;
@@ -1478,13 +1482,36 @@ export async function updateAndroidVentasWidget(payload: {
   }
 }
 
-export async function consumeAndroidWidgetTab(): Promise<string> {
-  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return '';
+export async function syncAndroidExpressInventory(
+  items: [string, string, number][],
+  updatedStamp: string,
+): Promise<void> {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return;
+  try {
+    await WidgetBridge.syncExpressInventory({items, updatedStamp});
+  } catch {
+    // Web/plugin fallback safe no-op
+  }
+}
+
+export async function consumeAndroidWidgetAction(): Promise<{tab: string; sub: string; query: string}> {
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') {
+    return {tab: '', sub: '', query: ''};
+  }
   try {
     const res = await WidgetBridge.consumePendingAction();
-    return String(res?.tab || '').trim().toLowerCase();
+    return {
+      tab: String(res?.tab || '').trim().toLowerCase(),
+      sub: String(res?.sub || '').trim().toUpperCase(),
+      query: String(res?.query || '').trim().toUpperCase(),
+    };
   } catch {
-    return '';
+    return {tab: '', sub: '', query: ''};
   }
+}
+
+export async function consumeAndroidWidgetTab(): Promise<string> {
+  const act = await consumeAndroidWidgetAction();
+  return act.tab;
 }
 
