@@ -43,15 +43,17 @@ jobs:
           }
           EOF
           npx cap add android
-          node -e '
-            const fs = require("fs");
-            const p = "android/app/src/main/AndroidManifest.xml";
-            let xml = fs.readFileSync(p, "utf8");
-            if (!xml.includes("com.microsoft.office.outlook")) {
-              xml = xml.replace("<application", "<queries>\n        <package android:name=\"com.microsoft.office.outlook\" />\n        <package android:name=\"com.microsoft.outlooklite\" />\n    </queries>\n\n    <application");
-              fs.writeFileSync(p, xml);
-            }
-          '
+          node << 'EOF'
+          const fs = require("fs");
+          const p = "android/app/src/main/AndroidManifest.xml";
+          let xml = fs.readFileSync(p, "utf8");
+          if (!xml.includes("com.microsoft.office.outlook")) {
+            const queries = `<queries>\n    <package android:name="com.microsoft.office.outlook" />\n</queries>\n`;
+            xml = xml.replace("<application", queries + "<application");
+            fs.writeFileSync(p, xml);
+          }
+          EOF
+
           cat << 'EOF' > android/app/src/main/java/com/mcl/mdsuite/OutlookMailerPlugin.java
           package com.mcl.mdsuite;
 
