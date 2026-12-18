@@ -2518,6 +2518,29 @@ jobs:
                 "            android:taskAffinity=\"\" />\n";
               xml = xml.replace("</application>", expressXml + "\n    </application>");
             }
+            if (!xml.includes("alwaysRetainTaskState")) {
+              xml = xml.replace(
+                /(<activity\b[^>]*android:name="(?:com\.mcl\.mdsuite)?\.MainActivity"[^>]*)/,
+                (m) => {
+                  let tag = m;
+                  if (!/android:alwaysRetainTaskState=/.test(tag)) {
+                    tag += '\n            android:alwaysRetainTaskState="true"';
+                  }
+                  if (!/android:launchMode=/.test(tag)) {
+                    tag += '\n            android:launchMode="singleTask"';
+                  }
+                  if (/android:configChanges="[^"]*"/.test(tag)) {
+                    tag = tag.replace(
+                      /android:configChanges="[^"]*"/,
+                      'android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|density|fontScale"'
+                    );
+                  } else {
+                    tag += '\n            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|density|fontScale"';
+                  }
+                  return tag;
+                }
+              );
+            }
             fs.writeFileSync(p, xml);
           '
 
@@ -2548,6 +2571,22 @@ jobs:
                   registerPlugin(WidgetBridgePlugin.class);
                   handleWidgetIntent(getIntent(), false);
                   super.onCreate(savedInstanceState);
+              }
+
+              @Override
+              public void onPause() {
+                  if (getBridge() != null) {
+                      getBridge().triggerWindowJSEvent("mdsuite:saveWorkspace");
+                  }
+                  super.onPause();
+              }
+
+              @Override
+              public void onStop() {
+                  if (getBridge() != null) {
+                      getBridge().triggerWindowJSEvent("mdsuite:saveWorkspace");
+                  }
+                  super.onStop();
               }
 
               @Override

@@ -69,6 +69,7 @@ export function initMdSuite() {
     META: 'md5_metadata',
     DRIVE_MODS: 'md5_drive_mod_dates',
     XMAS_PREF: 'md5_christmas_enabled',
+    WORKSPACE: 'md5_workspace_snapshot',
   };
   let isDriveSyncing = false;
 
@@ -530,6 +531,309 @@ export function initMdSuite() {
       };
     });
   }
+  const VALID_WORKSPACE_TABS = new Set(['existencias', 'cobranza', 'envios', 'ventas', 'clientes', 'cargas']);
+  let _wsSaveTimer: any = null;
+  let _wsBooting = false;
+  let _lastTabScrollTop = 0;
+  let _pendingRestoreScrollTop = 0;
+  let _lastExSingleWinCount = 0;
+  let _lastVenWinCount = 0;
+
+  function cleanupTransientWindowCaches(leavingTab?: string) {
+    const win = window as any;
+    if (!leavingTab || leavingTab === 'existencias') {
+      for (let i = 0; i < _lastExSingleWinCount; i++) {
+        delete win['_exMsg_' + i];
+        delete win['_exDoc_' + i];
+      }
+      _lastExSingleWinCount = 0;
+      delete win._exExpMsg;
+      delete win._exExpDoc;
+      delete win._exListMsg;
+      delete win._exListDoc;
+    }
+    if (!leavingTab || leavingTab === 'ventas') {
+      for (let i = 0; i < _lastVenWinCount; i++) {
+        delete win['_venWa_' + i];
+        delete win['_venDoc_' + i];
+      }
+      _lastVenWinCount = 0;
+      delete win._venAllWa;
+      delete win._venAllDoc;
+      delete win._venGroupsCache;
+      delete win._dgWa;
+      delete win._dgDoc;
+      Object.keys(win).forEach((k) => {
+        if (k.startsWith('_venBrWa_') || k.startsWith('_venBrDoc_')) delete win[k];
+      });
+    }
+    if (!leavingTab || leavingTab === 'clientes') {
+      delete win._cliShare;
+      delete win._cliShareDoc;
+    }
+  }
+
+  function resetTransientWorkspaceState(clearPersisted = false) {
+    State.tab = 'existencias';
+    State.exSub = 'CONSULTA';
+    State.exExpressQ = '';
+    State.exSingleCli = '';
+    State.exSingleDisc = '';
+    State.exSingleQ = '';
+    State.exSingleList = [];
+    State.exBatchCli = '';
+    State.exBatchDisc = '';
+    State.exBatchText = '';
+    State.batchRes = null;
+    State.pubQ = '';
+    State.pubName = '';
+    State.pubPhone = '';
+    State.pubComments = '';
+    State.pubCart = new Map();
+    State.cobSub = 'FILTRO';
+    State.cobPeriod = 'DAY';
+    State.cobDays = [];
+    State.cobStart = todayISO();
+    State.cobEnd = todayISO();
+    State.cobMonth = currentYM();
+    State.cobSerie = 'ENTREFAC';
+    State.cobSearch = '';
+    State.cobRes = null;
+    State.cobExtraSheets = [];
+    State.cobSelectedKeys = new Set<string>();
+    State.mailPayMode = 'SINGLE';
+    State.mailSourceMode = 'CLIENT';
+    State.mailFilterCli = '';
+    State.mailDocQuery = '';
+    State.mailDocSerie = 'ALL';
+    State.mailSelectedKeys = new Set<string>();
+    State.mailPaste = '';
+    State.mailRes = null;
+    State.envPeriod = 'DAY';
+    State.envCarrier = 'ALL';
+    State.envDate = todayISO();
+    State.envMonth = currentYM();
+    State.envSearch = '';
+    State.envApplied = false;
+    State.envGroups = [];
+    State.venSub = 'MAIN';
+    State.venQ = '';
+    State.venType = 'ALL';
+    State.venAmt = 'ALL';
+    State.venOp = 'LT';
+    State.venCustomVal = '';
+    State.venExpanded = new Set();
+    State.dgCli = 'ALL';
+    State.dgCat = 'ALL';
+    State.dgState = 'ALL';
+    State.dgSort = 'TOTAL';
+    State.dgDesc = true;
+    State.dgExpand = false;
+    State.dgExpanded = new Set();
+    State.cliMode = 'NONE';
+    State.cliType = 'ALL';
+    State.cliState = 'ALL';
+    State.cliLevel = 'ALL';
+    _lastTabScrollTop = 0;
+    _pendingRestoreScrollTop = 0;
+    cleanupTransientWindowCaches();
+    if (clearPersisted) {
+      if (_wsSaveTimer !== null) {
+        clearTimeout(_wsSaveTimer);
+        _wsSaveTimer = null;
+      }
+      try {
+        localStorage.removeItem(LS_KEYS.WORKSPACE);
+      } catch {}
+    }
+  }
+
+  function buildWorkspaceSnapshotPayload() {
+    const tc = document.getElementById('tabContent');
+    const scrollTop = tc ? tc.scrollTop : _lastTabScrollTop;
+    if (tc) _lastTabScrollTop = tc.scrollTop;
+    return {
+      v: 1,
+      savedAt: Date.now(),
+      tab: VALID_WORKSPACE_TABS.has(State.tab) ? State.tab : 'existencias',
+      scrollTop: Math.max(0, Math.round(scrollTop || 0)),
+      exSub: State.exSub,
+      exExpressQ: State.exExpressQ,
+      exSingleCli: State.exSingleCli,
+      exSingleDisc: State.exSingleDisc,
+      exSingleQ: State.exSingleQ,
+      exSingleList: Array.isArray(State.exSingleList) ? State.exSingleList.slice(0, 150) : [],
+      exBatchCli: State.exBatchCli,
+      exBatchDisc: State.exBatchDisc,
+      exBatchText: State.exBatchText,
+      exBatchRan: !!State.batchRes,
+      pubQ: State.pubQ,
+      pubName: State.pubName,
+      pubPhone: State.pubPhone,
+      pubComments: State.pubComments,
+      pubCart: State.pubCart instanceof Map ? Array.from(State.pubCart.entries()).slice(0, 150) : [],
+      cobSub: State.cobSub,
+      cobPeriod: State.cobPeriod,
+      cobDays: Array.isArray(State.cobDays) ? State.cobDays.slice(0, 12) : [],
+      cobStart: State.cobStart,
+      cobEnd: State.cobEnd,
+      cobMonth: State.cobMonth,
+      cobSerie: State.cobSerie,
+      cobSearch: State.cobSearch,
+      cobRan: !!State.cobRes,
+      cobExtraSheets: Array.isArray(State.cobExtraSheets) ? State.cobExtraSheets.slice(0, 8) : [],
+      cobSelectedKeys: State.cobSelectedKeys instanceof Set ? Array.from(State.cobSelectedKeys).slice(0, 1500) : [],
+      mailPayMode: State.mailPayMode,
+      mailSourceMode: State.mailSourceMode,
+      mailFilterCli: State.mailFilterCli,
+      mailDocQuery: State.mailDocQuery,
+      mailDocSerie: State.mailDocSerie,
+      mailSelectedKeys: State.mailSelectedKeys instanceof Set ? Array.from(State.mailSelectedKeys).slice(0, 1500) : [],
+      mailPaste: State.mailPaste,
+      mailRan: !!State.mailRes,
+      envPeriod: State.envPeriod,
+      envCarrier: State.envCarrier,
+      envDate: State.envDate,
+      envMonth: State.envMonth,
+      envSearch: State.envSearch,
+      envApplied: !!State.envApplied,
+      venSub: State.venSub,
+      venQ: State.venQ,
+      venType: State.venType,
+      venAmt: State.venAmt,
+      venOp: State.venOp,
+      venCustomVal: State.venCustomVal,
+      venExpanded: State.venExpanded instanceof Set ? Array.from(State.venExpanded).slice(0, 500) : [],
+      dgCli: State.dgCli,
+      dgCat: State.dgCat,
+      dgState: State.dgState,
+      dgSort: State.dgSort,
+      dgDesc: !!State.dgDesc,
+      dgExpand: !!State.dgExpand,
+      dgExpanded: State.dgExpanded instanceof Set ? Array.from(State.dgExpanded).slice(0, 500) : [],
+      cliMode: State.cliMode,
+      cliType: State.cliType,
+      cliState: State.cliState,
+      cliLevel: State.cliLevel,
+    };
+  }
+
+  function saveWorkspaceSnapshotNow() {
+    if (_wsSaveTimer !== null) {
+      clearTimeout(_wsSaveTimer);
+      _wsSaveTimer = null;
+    }
+    if (_wsBooting || !isSessionValid()) return;
+    try {
+      const payload = buildWorkspaceSnapshotPayload();
+      try {
+        localStorage.setItem(LS_KEYS.WORKSPACE, JSON.stringify(payload));
+      } catch {
+        payload.cobExtraSheets = [];
+        localStorage.setItem(LS_KEYS.WORKSPACE, JSON.stringify(payload));
+      }
+    } catch {
+      // Ignore silent background save errors
+    }
+  }
+
+  function scheduleWorkspaceSave(delayMs = 240) {
+    if (_wsBooting || !isSessionValid()) return;
+    if (_wsSaveTimer !== null) clearTimeout(_wsSaveTimer);
+    _wsSaveTimer = setTimeout(() => {
+      _wsSaveTimer = null;
+      saveWorkspaceSnapshotNow();
+    }, delayMs);
+  }
+
+  function restoreWorkspaceSnapshot() {
+    _wsBooting = true;
+    try {
+      const raw = localStorage.getItem(LS_KEYS.WORKSPACE);
+      if (!raw) return;
+      const ws = JSON.parse(raw);
+      if (!ws || typeof ws !== 'object') return;
+      if (typeof ws.tab === 'string' && VALID_WORKSPACE_TABS.has(ws.tab)) State.tab = ws.tab;
+      if (typeof ws.scrollTop === 'number' && Number.isFinite(ws.scrollTop)) {
+        _pendingRestoreScrollTop = Math.max(0, ws.scrollTop);
+        _lastTabScrollTop = _pendingRestoreScrollTop;
+      }
+      if (['CONSULTA', 'EXPRESS', 'LOTE', 'PUBLICO'].includes(ws.exSub)) State.exSub = ws.exSub;
+      if (typeof ws.exExpressQ === 'string') State.exExpressQ = ws.exExpressQ;
+      if (typeof ws.exSingleCli === 'string') State.exSingleCli = ws.exSingleCli;
+      if (typeof ws.exSingleDisc === 'string' || typeof ws.exSingleDisc === 'number') State.exSingleDisc = String(ws.exSingleDisc);
+      if (typeof ws.exSingleQ === 'string') State.exSingleQ = ws.exSingleQ;
+      if (Array.isArray(ws.exSingleList)) State.exSingleList = ws.exSingleList;
+      if (typeof ws.exBatchCli === 'string') State.exBatchCli = ws.exBatchCli;
+      if (typeof ws.exBatchDisc === 'string' || typeof ws.exBatchDisc === 'number') State.exBatchDisc = String(ws.exBatchDisc);
+      if (typeof ws.exBatchText === 'string') State.exBatchText = ws.exBatchText;
+      if (typeof ws.pubQ === 'string') State.pubQ = ws.pubQ;
+      if (typeof ws.pubName === 'string') State.pubName = ws.pubName;
+      if (typeof ws.pubPhone === 'string') State.pubPhone = ws.pubPhone;
+      if (typeof ws.pubComments === 'string') State.pubComments = ws.pubComments;
+      if (Array.isArray(ws.pubCart)) {
+        State.pubCart = new Map(ws.pubCart.filter((e: any) => Array.isArray(e) && e.length === 2));
+      }
+      if (['FILTRO', 'CORREO'].includes(ws.cobSub)) State.cobSub = ws.cobSub;
+      if (['ALL', 'DAY', 'MONTH'].includes(ws.cobPeriod)) State.cobPeriod = ws.cobPeriod;
+      if (Array.isArray(ws.cobDays)) State.cobDays = ws.cobDays.filter((x: any) => typeof x === 'string');
+      if (typeof ws.cobStart === 'string' && ws.cobStart) State.cobStart = ws.cobStart;
+      if (typeof ws.cobEnd === 'string' && ws.cobEnd) State.cobEnd = ws.cobEnd;
+      if (typeof ws.cobMonth === 'string' && ws.cobMonth) State.cobMonth = ws.cobMonth;
+      if (typeof ws.cobSerie === 'string') State.cobSerie = ws.cobSerie;
+      if (typeof ws.cobSearch === 'string') State.cobSearch = ws.cobSearch;
+      if (Array.isArray(ws.cobExtraSheets)) State.cobExtraSheets = ws.cobExtraSheets;
+      if (Array.isArray(ws.cobSelectedKeys)) State.cobSelectedKeys = new Set(ws.cobSelectedKeys.filter((x: any) => typeof x === 'string'));
+      if (['SINGLE', 'PER_DOC'].includes(ws.mailPayMode)) State.mailPayMode = ws.mailPayMode;
+      if (['CLIENT', 'DOCS', 'MANUAL'].includes(ws.mailSourceMode)) State.mailSourceMode = ws.mailSourceMode;
+      if (typeof ws.mailFilterCli === 'string') State.mailFilterCli = ws.mailFilterCli;
+      if (typeof ws.mailDocQuery === 'string') State.mailDocQuery = ws.mailDocQuery;
+      if (typeof ws.mailDocSerie === 'string') State.mailDocSerie = ws.mailDocSerie;
+      if (Array.isArray(ws.mailSelectedKeys)) State.mailSelectedKeys = new Set(ws.mailSelectedKeys.filter((x: any) => typeof x === 'string'));
+      if (typeof ws.mailPaste === 'string') State.mailPaste = ws.mailPaste;
+      if (['ALL', 'DAY', 'MONTH'].includes(ws.envPeriod)) State.envPeriod = ws.envPeriod;
+      if (typeof ws.envCarrier === 'string') State.envCarrier = ws.envCarrier;
+      if (typeof ws.envDate === 'string' && ws.envDate) State.envDate = ws.envDate;
+      if (typeof ws.envMonth === 'string' && ws.envMonth) State.envMonth = ws.envMonth;
+      if (typeof ws.envSearch === 'string') State.envSearch = ws.envSearch;
+      if (['MAIN', 'DESGLOSE'].includes(ws.venSub)) State.venSub = ws.venSub;
+      if (typeof ws.venQ === 'string') State.venQ = ws.venQ;
+      if (typeof ws.venType === 'string') State.venType = ws.venType;
+      if (typeof ws.venAmt === 'string') State.venAmt = ws.venAmt;
+      if (typeof ws.venOp === 'string') State.venOp = ws.venOp;
+      if (typeof ws.venCustomVal === 'string' || typeof ws.venCustomVal === 'number') State.venCustomVal = String(ws.venCustomVal);
+      if (Array.isArray(ws.venExpanded)) State.venExpanded = new Set(ws.venExpanded.filter((x: any) => typeof x === 'string'));
+      if (typeof ws.dgCli === 'string') State.dgCli = ws.dgCli;
+      if (typeof ws.dgCat === 'string') State.dgCat = ws.dgCat;
+      if (typeof ws.dgState === 'string') State.dgState = ws.dgState;
+      if (typeof ws.dgSort === 'string') State.dgSort = ws.dgSort;
+      if (typeof ws.dgDesc === 'boolean') State.dgDesc = ws.dgDesc;
+      if (typeof ws.dgExpand === 'boolean') State.dgExpand = ws.dgExpand;
+      if (Array.isArray(ws.dgExpanded)) State.dgExpanded = new Set(ws.dgExpanded.filter((x: any) => typeof x === 'string'));
+      if (['NONE', 'TOP', 'TYPE', 'GEO', 'LEVELS'].includes(ws.cliMode)) State.cliMode = ws.cliMode;
+      if (typeof ws.cliType === 'string') State.cliType = ws.cliType;
+      if (typeof ws.cliState === 'string') State.cliState = ws.cliState;
+      if (typeof ws.cliLevel === 'string') State.cliLevel = ws.cliLevel;
+
+      if (ws.exBatchRan && String(State.exBatchText || '').trim()) {
+        processBatchQuote(true);
+      }
+      if (ws.cobRan) {
+        runCobFilter(true);
+      }
+      if (ws.mailRan && String(State.mailPaste || '').trim()) {
+        buildMailTable(false, false, true);
+      }
+      if (ws.envApplied) {
+        applyEnvFilter(true);
+      }
+    } catch {
+      // Ignore corrupt workspace snapshot and fall back cleanly
+    } finally {
+      _wsBooting = false;
+    }
+  }
+
   function loadLocalData() {
     const readJ = (k: string, def: any) => {
       try {
@@ -587,6 +891,7 @@ export function initMdSuite() {
       saveKey(LS_KEYS.META, State.meta);
     }
     syncDefaultDates(true);
+    restoreWorkspaceSnapshot();
     syncAndroidWidget();
   }
   function computeGlobalVentasWidgetPayload() {
@@ -648,6 +953,7 @@ export function initMdSuite() {
       }
     }
     if (State.tab !== act.tab) {
+      _pendingRestoreScrollTop = 0;
       selectTab(act.tab);
     } else if (changed) {
       renderTabContent();
@@ -996,6 +1302,14 @@ export function initMdSuite() {
       updateTopBar();
       renderNavigation();
       renderTabContent();
+      if (_pendingRestoreScrollTop > 0) {
+        const restoreTop = _pendingRestoreScrollTop;
+        _pendingRestoreScrollTop = 0;
+        requestAnimationFrame(() => {
+          const tc = document.getElementById('tabContent');
+          if (tc) tc.scrollTop = restoreTop;
+        });
+      }
       startDemoWatcher();
       syncAndroidWidget();
       void applyPendingWidgetNavigation();
@@ -1125,6 +1439,7 @@ export function initMdSuite() {
     saveKey(LS_KEYS.DESGLOSE, State.desglose);
     saveKey(LS_KEYS.META, State.meta);
     saveKey(LS_KEYS.AUTH, State.auth);
+    resetTransientWorkspaceState(true);
     syncAndroidWidget(true);
     renderAuthOrApp();
     showWelcomeCard('Usuario Demo', 'Modo Demo · 2 horas', 'Explora la suite con los 3 clientes de ejemplo.');
@@ -1210,6 +1525,7 @@ export function initMdSuite() {
     State.auth.isDemo = false;
     State.auth.demoExpiresAt = 0;
     saveKey(LS_KEYS.AUTH, State.auth);
+    resetTransientWorkspaceState(true);
     closeModal();
     toast('Sesión cerrada · Ingresa con tu Usuario y PIN');
     renderAuthOrApp();
@@ -1279,13 +1595,20 @@ export function initMdSuite() {
     if (nr) nr.innerHTML = makeBtns();
   }
   function selectTab(id: string) {
-    if (State.tab !== id) playTabSwitchSound(id);
-    else playButtonClickSound();
+    if (State.tab !== id) {
+      cleanupTransientWindowCaches(State.tab);
+      playTabSwitchSound(id);
+    } else {
+      playButtonClickSound();
+    }
+    _pendingRestoreScrollTop = 0;
+    _lastTabScrollTop = 0;
     State.tab = id;
     renderNavigation();
     renderTabContent();
     const tc = document.getElementById('tabContent');
     if (tc) tc.scrollTop = 0;
+    scheduleWorkspaceSave(60);
   }
 
   // ---------- Helpers de UI Reutilizables ----------
@@ -1346,6 +1669,7 @@ export function initMdSuite() {
         root.innerHTML = renderCargas();
         break;
     }
+    scheduleWorkspaceSave();
   }
 
   /* ============================================================================
@@ -1642,11 +1966,26 @@ export function initMdSuite() {
       }
     }
     if (!qN) {
+      for (let i = 0; i < _lastExSingleWinCount; i++) {
+        delete (window as any)['_exMsg_' + i];
+        delete (window as any)['_exDoc_' + i];
+      }
+      _lastExSingleWinCount = 0;
       return `<div class="empty-box"><b>Escribe un código o nombre de refacción</b><div style="font-size:12.5px;margin-top:4px">1–10 pzas: Disponibilidad limitada (1 resaltada en naranja) · &gt;10: Disponible · Cliente: ${esc(cliLbl || 'Sin cliente')}</div></div>`;
     }
     if (!matches.length) {
+      for (let i = 0; i < _lastExSingleWinCount; i++) {
+        delete (window as any)['_exMsg_' + i];
+        delete (window as any)['_exDoc_' + i];
+      }
+      _lastExSingleWinCount = 0;
       return `<div class="empty-box">Sin coincidencias para "${esc(State.exSingleQ)}"</div>`;
     }
+    for (let i = matches.length; i < _lastExSingleWinCount; i++) {
+      delete (window as any)['_exMsg_' + i];
+      delete (window as any)['_exDoc_' + i];
+    }
+    _lastExSingleWinCount = matches.length;
     return matches
       .map((it: any, idx: number) => {
         const av = getInventoryAvailability(it.available);
@@ -1849,6 +2188,7 @@ export function initMdSuite() {
     if (listEl) listEl.innerHTML = renderExSingleListHtml();
     if (resEl) resEl.innerHTML = renderExSingleResultsHtml();
     if (!listEl && !resEl) renderTabContent();
+    else scheduleWorkspaceSave();
   }
   function renderExExpressResultHtml() {
     const qRaw = String(State.exExpressQ || '').trim().toUpperCase().replace(/\s+/g, '');
@@ -1939,8 +2279,12 @@ export function initMdSuite() {
   }
   function updateExExpressResultOnly() {
     const el = document.getElementById('exExpressResultArea');
-    if (el) el.innerHTML = renderExExpressResultHtml();
-    else renderTabContent();
+    if (el) {
+      el.innerHTML = renderExExpressResultHtml();
+      scheduleWorkspaceSave();
+    } else {
+      renderTabContent();
+    }
   }
   function pickExExpressCode(code: string) {
     State.exExpressQ = String(code || '').trim().toUpperCase();
@@ -1983,13 +2327,20 @@ export function initMdSuite() {
   }
   function updateExPubResultsOnly() {
     const el = document.getElementById('exPubResultsArea');
-    if (el) el.innerHTML = renderExPubResultsHtml();
-    else renderTabContent();
+    if (el) {
+      el.innerHTML = renderExPubResultsHtml();
+      scheduleWorkspaceSave();
+    } else {
+      renderTabContent();
+    }
   }
 
-  function processBatchQuote() {
+  function processBatchQuote(silent = false) {
     const lines = State.exBatchText.split(/\r?\n/).map((s: string) => s.trim()).filter(Boolean).slice(0, 100);
-    if (!lines.length) return toast('Pega al menos un código');
+    if (!lines.length) {
+      if (!silent) toast('Pega al menos un código');
+      return;
+    }
     const disc = Math.min(100, Math.max(0, numVal(State.exBatchDisc)));
     const discFactor = (100 - disc) / 100;
     const invMap = new Map(State.inventory.map((i: any) => [i.code.toUpperCase(), i]));
@@ -2121,7 +2472,7 @@ export function initMdSuite() {
     };
 
     State.batchRes = {clientLabel: cliLbl, discPct: disc, totalCot, avail, unavail, simpleWaText, mySimpleListText, clientDoc, mySimpleDoc};
-    renderTabContent();
+    if (!silent) renderTabContent();
   }
   function addToPublicCart(code: string) {
     const it = State.inventory.find((i: any) => i.code === code);
@@ -3545,8 +3896,12 @@ async function copyTxt(){
   }
   function updateMailDocSearchOnly() {
     const area = document.getElementById('mailDocPickArea');
-    if (area) area.innerHTML = renderMailDocPickHtml();
-    else preserveScrollRender();
+    if (area) {
+      area.innerHTML = renderMailDocPickHtml();
+      scheduleWorkspaceSave();
+    } else {
+      preserveScrollRender();
+    }
   }
   function shareCobSelected() {
     const selDocs = getSelectedCobDocs(State.receivables);
@@ -3606,7 +3961,7 @@ async function copyTxt(){
     if (!text) return toast('No hay entregas para copiar');
     copyText(text, 'Listado simple copiado al portapapeles');
   }
-  function runCobFilter() {
+  function runCobFilter(silent = false) {
     const cMap = new Map<string, string>(State.clients.map((c: any) => [c.code.toUpperCase(), c.name]));
     const rawSearch = String(State.cobSearch || '').trim();
     const searchTokens = rawSearch.includes(',') || rawSearch.includes(';')
@@ -3711,7 +4066,7 @@ async function copyTxt(){
     };
     const simpleListText = buildSimpleDeliveryListText(filtered);
     State.cobRes = {grouped, allFiltered: filtered, totalAmount, periodLabel, allWaText, allDoc, simpleListText};
-    renderTabContent();
+    if (!silent) renderTabContent();
   }
   function addCobExtraSheet() {
     if (!State.cobRes || !State.cobRes.allFiltered.length) return toast('Aplica un filtro primero');
@@ -3755,13 +4110,16 @@ async function copyTxt(){
         <button type="button" class="btn btn-purple btn-sm" onclick="sendMailTableToOutlook(window._tmpMailRes)">✉️ Enviar Outlook</button>
       </div>`);
   }
-  function buildMailTable(keepScroll = false, keepFocus = false) {
+  function buildMailTable(keepScroll = false, keepFocus = false, silent = false) {
     const rawLines = String(State.mailPaste || '')
       .trim()
       .split(/\r?\n/)
       .map((l) => l.trimEnd())
       .filter((l) => l.trim().length > 0);
-    if (!rawLines.length) return toast('Pega las filas primero');
+    if (!rawLines.length) {
+      if (!silent) toast('Pega las filas primero');
+      return;
+    }
 
     const parsedCols: string[][] = [];
     for (const line of rawLines) {
@@ -3785,11 +4143,17 @@ async function copyTxt(){
       }
       if (cleaned.some(Boolean)) parsedCols.push(cleaned);
     }
-    if (!parsedCols.length) return toast('Pega las filas primero');
+    if (!parsedCols.length) {
+      if (!silent) toast('Pega las filas primero');
+      return;
+    }
 
     const firstCell = norm(parsedCols[0][0]);
     const data = firstCell.includes('codigo de cliente') || firstCell === 'codigo' ? parsedCols.slice(1) : parsedCols;
-    if (!data.length) return toast('No se encontraron filas de datos');
+    if (!data.length) {
+      if (!silent) toast('No se encontraron filas de datos');
+      return;
+    }
 
     const hdrs = ['Código de cliente', 'Nombre del cliente', 'Serie', 'Nº documento', 'Fecha de documento', 'Importe', 'Referencia'];
     let sum = 0;
@@ -3866,6 +4230,7 @@ async function copyTxt(){
       .filter(Boolean)
       .join('\n');
     State.mailRes = {rows, excelRows, footerLabel: fLbl, total: sum, htmlTable, emailHtmlTable, plainText, simpleListText, hdrs};
+    if (silent) return;
     if (keepFocus) {
       const bar = document.getElementById('mailSummaryBarArea');
       const area = document.getElementById('mailDocPickArea');
@@ -3873,6 +4238,7 @@ async function copyTxt(){
       if (bar) bar.innerHTML = renderMailSummaryBarHtml();
       if (area) area.innerHTML = renderMailDocPickHtml();
       if (prev) prev.innerHTML = renderMailPreviewHtml();
+      scheduleWorkspaceSave();
     } else if (keepScroll) {
       preserveScrollRender();
     } else {
@@ -4102,7 +4468,7 @@ async function copyTxt(){
         <div>${resHtml}</div>
       </div>`;
   }
-  function applyEnvFilter() {
+  function applyEnvFilter(silent = false) {
     const cMap = new Map<string, string>(State.clients.map((c: any) => [c.code.toUpperCase(), c.name]));
     const q = norm(State.envSearch);
     const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -4207,7 +4573,7 @@ async function copyTxt(){
       .sort((a, b) => b.date.localeCompare(a.date) || a.clientCode.localeCompare(b.clientCode))
       .slice(0, 60);
     State.envApplied = true;
-    renderTabContent();
+    if (!silent) renderTabContent();
   }
 
   /* ============================================================================
@@ -4347,6 +4713,12 @@ async function copyTxt(){
       ]),
       totalRow: {label: `Total Facturado (Objetivo: ${money(totObj)})`, value: money(totFac)},
     } satisfies ShareDocPayload;
+
+    for (let i = groups.length; i < _lastVenWinCount; i++) {
+      delete (window as any)['_venWa_' + i];
+      delete (window as any)['_venDoc_' + i];
+    }
+    _lastVenWinCount = groups.length;
 
     return `
       <div class="kpi-row">
@@ -4540,8 +4912,12 @@ async function copyTxt(){
   }
   function updateVentasResultsOnly() {
     const el = document.getElementById('venResultsArea');
-    if (el) el.innerHTML = renderVentasResultsHtml();
-    else renderTabContent();
+    if (el) {
+      el.innerHTML = renderVentasResultsHtml();
+      scheduleWorkspaceSave();
+    } else {
+      renderTabContent();
+    }
   }
   function shareVentasSummary() {
     if (!(window as any)._venAllDoc) renderVentasResultsHtml();
@@ -6135,10 +6511,32 @@ async function copyTxt(){
   applyTheme();
   setInterval(applyChristmasMode, 60 * 60 * 1000);
   attachButtonClickSoundListener();
+  const tabContentEl = document.getElementById('tabContent');
+  if (tabContentEl) {
+    tabContentEl.addEventListener('input', () => scheduleWorkspaceSave(260), true);
+    tabContentEl.addEventListener('change', () => scheduleWorkspaceSave(120), true);
+    tabContentEl.addEventListener(
+      'scroll',
+      () => {
+        _lastTabScrollTop = tabContentEl.scrollTop;
+        scheduleWorkspaceSave(400);
+      },
+      {passive: true},
+    );
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') saveWorkspaceSnapshotNow();
+  });
+  window.addEventListener('pagehide', saveWorkspaceSnapshotNow);
+  window.addEventListener('beforeunload', saveWorkspaceSnapshotNow);
+  window.addEventListener('blur', saveWorkspaceSnapshotNow);
+  document.addEventListener('pause', saveWorkspaceSnapshotNow);
+  window.addEventListener('mdsuite:saveWorkspace', saveWorkspaceSnapshotNow);
   window.addEventListener('mdsuite:widgetAction', () => {
     void applyPendingWidgetNavigation();
   });
   document.addEventListener('resume', () => {
+    syncDefaultDates(false);
     void applyPendingWidgetNavigation();
     syncAndroidWidget();
   });

@@ -3,6 +3,11 @@ import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 
-registerSW({immediate: true});
+registerSW({
+  immediate: true,
+  onNeedRefresh() {
+    window.dispatchEvent(new CustomEvent('mdsuite:pwaUpdateReady'));
+  },
+});
 
 createRoot(document.getElementById('root')!).render(<App />);
