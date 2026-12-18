@@ -4953,6 +4953,7 @@ async function copyTxt(){
         ['CUSTOM', 'Monto personalizado'],
       ];
       const venTypes = ['ALL', ...Array.from(new Set<string>(State.clients.map((c: any) => c.clientType || 'SIN CLASIFICAR'))).sort()];
+      if (State.venType !== 'ALL' && !venTypes.includes(State.venType)) State.venType = 'ALL';
       return (
         top +
         `
@@ -5216,7 +5217,7 @@ async function copyTxt(){
     const all = Array.from(byCli.entries()).map(([code, rows]) => ({
       clientCode: code,
       clientName: cMap.get(code)?.name || rows[0].clientName,
-      clientType: cMap.get(code)?.clientType || 'SIN CLASIFICAR',
+      clientType: cMap.get(code)?.clientType || rows.find((r: any) => r.clientType)?.clientType || 'SIN CLASIFICAR',
       oRef: rows.reduce((s, x) => s + (x.oRef || 0), 0),
       oMan: rows.reduce((s, x) => s + (x.oMan || 0), 0),
       oDes: rows.reduce((s, x) => s + (x.oDes || 0), 0),
@@ -5502,6 +5503,7 @@ async function copyTxt(){
     });
     const totalPort = metrics.reduce((s: number, m: any) => s + m.facturado, 0);
     const types = ['ALL', ...Array.from(new Set<string>(metrics.map((m: any) => m.client.clientType || 'SIN CLASIFICAR'))).sort()];
+    if (State.cliType !== 'ALL' && !types.includes(State.cliType)) State.cliType = 'ALL';
     const states = ['ALL', ...Array.from(new Set<string>(metrics.map((m: any) => m.client.state || 'SIN ESTADO'))).sort()];
     let disp: any[] = [];
     if (State.cliMode === 'TOP') disp = metrics.filter((m: any) => m.facturado > 50000).sort((a: any, b: any) => b.facturado - a.facturado);
@@ -5715,7 +5717,8 @@ async function copyTxt(){
     const name = (document.getElementById('qCliName') as HTMLInputElement).value.trim().toUpperCase();
     if (!code) return toast('Ingresa un código o número de cliente');
     if (State.clients.some((c: any) => c.code === code)) return toast(`El cliente ${code} ya existe`);
-    State.clients.push({code, name: name || `CLIENTE ${code}`, clientType: 'REFACCIONARIA', state: 'SIN ESTADO', municipality: 'SIN MUNICIPIO', monthlyAvg: 0});
+    const salesCat = State.sales.find((r: any) => String(r.clientCode || '').toUpperCase() === code && r.clientType)?.clientType;
+    State.clients.push({code, name: name || `CLIENTE ${code}`, clientType: salesCat || 'SIN CLASIFICAR', state: 'SIN ESTADO', municipality: 'SIN MUNICIPIO', monthlyAvg: 0});
     State.clients.sort((a: any, b: any) => a.code.localeCompare(b.code));
     State.meta.cliLastAdded = `${code} ${name || ''}`;
     State.meta.cliUpdated = `${nowStamp()} (${State.clients.length} clientes)`;
@@ -5729,6 +5732,13 @@ async function copyTxt(){
   function saveBulkClients() {
     const raw = (document.getElementById('bulkCliArea') as HTMLTextAreaElement).value;
     const defMap = new Map(DEFAULT_CLIENTS.map((c) => [c.code, c]));
+    const curMap = new Map(State.clients.map((c: any) => [String(c.code || '').toUpperCase(), c]));
+    const salesCatMap = new Map<string, string>();
+    State.sales.forEach((r: any) => {
+      const cCode = String(r.clientCode || '').toUpperCase();
+      const cat = String(r.clientType || '').trim().toUpperCase();
+      if (cCode && cat && !salesCatMap.has(cCode)) salesCatMap.set(cCode, cat);
+    });
     const map = new Map<string, any>();
     raw.split(/\r?\n/).forEach((l) => {
       const t = l.trim();
@@ -5736,11 +5746,16 @@ async function copyTxt(){
       const m = t.match(/^([A-Za-z0-9]+)\s*(.*)$/);
       if (!m) return;
       const code = normalizeClientCode(m[1]);
-      const prev: any = defMap.get(code) || {};
+      const prev: any = curMap.get(code) || defMap.get(code) || {};
+      const resolvedType =
+        (prev.clientType && prev.clientType !== 'SIN CLASIFICAR' ? prev.clientType : '') ||
+        salesCatMap.get(code) ||
+        prev.clientType ||
+        'SIN CLASIFICAR';
       map.set(code, {
         code,
         name: (m[2].trim() || prev.name || `CLIENTE ${code}`).toUpperCase(),
-        clientType: prev.clientType || 'REFACCIONARIA',
+        clientType: resolvedType,
         state: prev.state || 'SIN ESTADO',
         municipality: prev.municipality || 'SIN MUNICIPIO',
         monthlyAvg: prev.monthlyAvg || 0,
@@ -6049,14 +6064,28 @@ async function copyTxt(){
         const hdr = matrix[hIdx] || [];
         let totIdx = hdr.findIndex((c: any) => String(c).trim().toUpperCase() === 'TOTAL FACT');
         if (totIdx === -1) totIdx = 23;
+        let catIdx = hdr.findIndex((c: any) => ['categoria', 'categoria cliente', 'categoria de cliente', 'tipo cliente', 'tipo de cliente'].includes(norm(c)));
+        if (catIdx === -1) {
+          catIdx = hdr.findIndex((c: any) => {
+            const h = norm(c);
+            return h.includes('categoria') && !h.includes('producto') && !h.includes('articulo') && !h.includes('linea');
+          });
+        }
+        const cliObjMap = new Map<string, any>(State.clients.map((c: any) => [String(c.code || '').toUpperCase(), c]));
+        const cliCategoryMap = new Map<string, string>();
         const rows: any[] = [];
         for (let i = hIdx + 1; i < matrix.length; i++) {
           const r = matrix[i];
           const cli = String(r[0] || '').trim().toUpperCase();
           if (!cli || !cMap.has(cli)) continue;
+          const rawCat = catIdx >= 0 ? String(r[catIdx] || '').trim().replace(/\s+/g, ' ').toUpperCase() : '';
+          if (rawCat && rawCat !== '-' && !cliCategoryMap.has(cli)) {
+            cliCategoryMap.set(cli, rawCat);
+          }
           rows.push({
             clientCode: cli,
             clientName: cMap.get(cli) || String(r[1] || ''),
+            clientType: rawCat && rawCat !== '-' ? rawCat : cliObjMap.get(cli)?.clientType || '',
             branch: String(r[2] || 'PRINCIPAL').trim() || 'PRINCIPAL',
             oRef: numVal(r[9]),
             oMan: numVal(r[10]),
@@ -6073,6 +6102,19 @@ async function copyTxt(){
             pNoPag: numVal(r[27]),
             extraCols: {},
           });
+        }
+        let clientsCatUpdated = false;
+        if (cliCategoryMap.size) {
+          State.clients.forEach((c: any) => {
+            const cat = cliCategoryMap.get(String(c.code || '').toUpperCase());
+            if (cat && c.clientType !== cat) {
+              c.clientType = cat;
+              clientsCatUpdated = true;
+            }
+          });
+          if (clientsCatUpdated) {
+            saveKey(LS_KEYS.CLIENTS, State.clients);
+          }
         }
         const reportDate = extractVentasReportDate(wb, depName, hIdx, file.name, xlsxLib);
         State.sales = rows;
