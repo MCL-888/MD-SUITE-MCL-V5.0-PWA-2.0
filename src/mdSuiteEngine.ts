@@ -3164,7 +3164,7 @@ async function copyTxt(){
           ? ''
           : State.cobPeriod === 'DAY'
             ? `
-        <div class="grid-2" style="margin-bottom:8px">
+        <div class="cob-filter-grid" style="margin-bottom:8px">
           <div><label class="field-lbl">Inicio</label><input class="inp" type="date" value="${esc(State.cobStart)}" onchange="State.cobStart=this.value||todayISO()"/></div>
           <div><label class="field-lbl">Fin</label><input class="inp" type="date" value="${esc(State.cobEnd)}" onchange="State.cobEnd=this.value||todayISO()"/></div>
         </div>
@@ -3311,7 +3311,7 @@ async function copyTxt(){
             <button class="seg-tab ${State.cobPeriod === 'MONTH' ? 'active' : ''}" onclick="State.cobPeriod='MONTH';State.cobMonth=State.cobMonth||currentYM();renderTabContent()">POR MES</button>
           </div>
           ${periodBlock}
-          <div class="grid-2" style="margin-bottom:10px">
+          <div class="cob-filter-grid" style="margin-bottom:10px">
             <div><label class="field-lbl">Serie</label>
               <select class="sel" onchange="State.cobSerie=this.value">
                 ${['ENTREFAC', 'ALL', 'ENTREGA', 'ENTKTM'].map((s) => `<option value="${s}" ${State.cobSerie === s ? 'selected' : ''}>${s === 'ALL' ? 'Todas' : s}</option>`).join('')}
