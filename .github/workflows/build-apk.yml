@@ -2477,7 +2477,7 @@ jobs:
               android:widgetCategory="home_screen" />
           EOF
 
-          node -e '
+          node << 'EOF'
             const fs = require("fs");
             const p = "android/app/src/main/AndroidManifest.xml";
             let xml = fs.readFileSync(p, "utf8");
@@ -2544,7 +2544,7 @@ jobs:
               );
             }
             fs.writeFileSync(p, xml);
-          '
+          EOF
 
           cat << 'EOF' > android/app/src/main/java/com/mcl/mdsuite/MainActivity.java
           package com.mcl.mdsuite;
